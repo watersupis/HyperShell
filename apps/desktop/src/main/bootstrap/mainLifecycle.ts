@@ -11,6 +11,7 @@ interface ElectronAppLike {
   whenReady(): Promise<void>;
   on(event: "activate", listener: () => void): void;
   on(event: "before-quit", listener: () => void): void;
+  on(event: "will-quit", listener: () => void): void;
   quit(): void;
 }
 
@@ -39,6 +40,7 @@ export interface MainProcessLifecycle {
   bootstrap(): Promise<void>;
   activate(): void;
   beforeQuit(): void;
+  willQuit(): void;
 }
 
 export function createMainProcessLifecycle(
@@ -90,8 +92,6 @@ export function createMainProcessLifecycle(
   }
 
   function stopCurrentResources(): void {
-    unregisterIpc?.();
-    unregisterIpc = null;
     hostMonitor?.stop();
     hostMonitor = null;
     mainTray?.destroy();
@@ -118,18 +118,27 @@ export function createMainProcessLifecycle(
     stopCurrentResources();
   }
 
+  function willQuit(): void {
+    unregisterIpc?.();
+    unregisterIpc = null;
+  }
+
   async function bootstrap(): Promise<void> {
     await deps.app.whenReady();
 
     if (!isWired) {
       deps.app.on("activate", activate);
       deps.app.on("before-quit", beforeQuit);
+      deps.app.on("will-quit", willQuit);
       isWired = true;
     }
 
     if (isBootstrapped) {
       beforeQuit();
     }
+
+    unregisterIpc?.();
+    unregisterIpc = null;
 
     isCleaningUp = false;
 
@@ -160,6 +169,7 @@ export function createMainProcessLifecycle(
   return {
     bootstrap,
     activate,
-    beforeQuit
+    beforeQuit,
+    willQuit
   };
 }

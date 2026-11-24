@@ -4,6 +4,7 @@ export interface BuiltinPluginDefinition {
   description: string;
   rendererEntry: string;
   ipcOwner: string;
+  icon: string;
   kind: "core" | "optional";
   featureIds: readonly string[];
   transports?: readonly string[];
@@ -17,6 +18,7 @@ export const builtinPluginCatalog: readonly BuiltinPluginDefinition[] = [
     description: "Connect to remote hosts with interactive SSH terminals.",
     rendererEntry: "workbench/editor-area/terminal/TerminalPane",
     ipcOwner: "ssh",
+    icon: "M4 6h16v12H4z M7 9l3 3-3 3m6 0h4",
     kind: "core",
     featureIds: ["sshTransport", "hosts"],
     transports: ["ssh"],
@@ -27,6 +29,7 @@ export const builtinPluginCatalog: readonly BuiltinPluginDefinition[] = [
     description: "Browse, transfer, synchronize, and edit remote files.",
     rendererEntry: "plugins/builtin/sftp/ui/SftpTab",
     ipcOwner: "sftp",
+    icon: "M3 7h7l2 2h9v11H3z M3 7V4h7l2 3",
     kind: "optional",
     featureIds: ["sftp"],
     transports: ["sftp"],
@@ -38,6 +41,7 @@ export const builtinPluginCatalog: readonly BuiltinPluginDefinition[] = [
     description: "Launch local shells and WSL distributions.",
     rendererEntry: "workbench/editor-area/terminal/TerminalPane",
     ipcOwner: "local-terminal",
+    icon: "M3 5h18v14H3z M6 9l3 3-3 3m6 0h5",
     kind: "optional",
     featureIds: ["localProfiles", "localShellTransport"],
     transports: ["local"],
@@ -48,6 +52,7 @@ export const builtinPluginCatalog: readonly BuiltinPluginDefinition[] = [
     description: "Connect to serial ports and manage serial profiles.",
     rendererEntry: "plugins/builtin/serial/ui/SerialSidebar",
     ipcOwner: "serial",
+    icon: "M4 7h16v10H4z M7 4v3m5-3v3m5-3v3M7 17v3m5-3v3m5-3v3",
     kind: "optional",
     featureIds: ["serialProfiles", "serialTransport"],
     transports: ["serial"],
@@ -58,6 +63,7 @@ export const builtinPluginCatalog: readonly BuiltinPluginDefinition[] = [
     description: "Record terminal sessions and browse or replay saved recordings.",
     rendererEntry: "plugins/builtin/session-recording/ui/RecordingPluginContribution",
     ipcOwner: "recording",
+    icon: "M4 4h16v16H4z M15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0",
     kind: "core",
     featureIds: ["sessionRecording"],
   },
@@ -67,6 +73,7 @@ export const builtinPluginCatalog: readonly BuiltinPluginDefinition[] = [
     description: "Create and manage SSH port forwards.",
     rendererEntry: "plugins/builtin/tunnels/ui/TunnelManagerPanel",
     ipcOwner: "tunnels",
+    icon: "M3 7h7m4 10h7M7 3l-4 4 4 4m10 2 4 4-4 4M10 7v10h4",
     kind: "optional",
     featureIds: ["portForward"],
   },
@@ -76,6 +83,7 @@ export const builtinPluginCatalog: readonly BuiltinPluginDefinition[] = [
     description: "Manage reusable commands and send them to terminal sessions.",
     rendererEntry: "plugins/builtin/quick-command-center/ui/QuickCommandCenter",
     ipcOwner: "com.hypershell.quick-command-center",
+    icon: "M4 5h16v14H4z M7 9l3 3-3 3m7-6-2 6",
     kind: "optional",
     featureIds: ["quickCommandCenter"],
   },

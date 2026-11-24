@@ -5,12 +5,13 @@ import {
   fsRenameRequestSchema,
   fsCopyRequestSchema,
   fsShowSaveDialogRequestSchema,
-  fsShowOpenDialogRequestSchema
+  fsShowOpenDialogRequestSchema,
+  fsOpenTerminalDirectoryRequestSchema
 } from "@hypershell/shared";
 import type { FsEntry } from "@hypershell/shared";
-import { dialog, shell } from "electron";
+import { app, dialog, shell } from "electron";
 import type { IpcMainInvokeEvent } from "electron";
-import { readdir, stat, access, realpath, rename as fsRename, cp as fsCopy } from "node:fs/promises";
+import { readdir, stat, access, realpath, rename as fsRename, cp as fsCopy, mkdir } from "node:fs/promises";
 import path from "node:path";
 import os from "node:os";
 
@@ -295,6 +296,18 @@ export function registerFsIpc(ipcMain: IpcMainLike): () => void {
   ipcMain.handle(ipcChannels.fs.openItem, async (_event: IpcMainInvokeEvent, rawRequest: unknown) => {
     const request = fsPathRequestSchema.parse(rawRequest);
     const targetPath = await assertPathAllowed(request.path);
+    const errorMessage = await shell.openPath(targetPath);
+    if (errorMessage) {
+      throw new Error(errorMessage);
+    }
+  });
+
+  ipcMain.handle(ipcChannels.fs.openTerminalDirectory, async (_event: IpcMainInvokeEvent, rawRequest: unknown) => {
+    const request = fsOpenTerminalDirectoryRequestSchema.parse(rawRequest);
+    const fallback = path.join(app.getPath("userData"), request.kind);
+    const requestedPath = request.path?.trim();
+    const targetPath = await assertPathAllowed(requestedPath || fallback);
+    await mkdir(targetPath, { recursive: true });
     const errorMessage = await shell.openPath(targetPath);
     if (errorMessage) {
       throw new Error(errorMessage);

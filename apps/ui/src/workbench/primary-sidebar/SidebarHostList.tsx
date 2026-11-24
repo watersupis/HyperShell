@@ -18,11 +18,14 @@ import {
 } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import type { TagRecord } from "@hypershell/shared";
+import type { HostConnectionInfo } from "@hypershell/shared";
+import { PluginIcon } from "../plugin-runtime/PluginIcon";
 import { ContextMenu } from "../shared/ContextMenu";
 import type { ContextMenuAction } from "../shared/ContextMenu";
 import { Button } from "../shared/ui/Button";
 import { EmptyState } from "../shared/ui/EmptyState";
 import { IconButton } from "../shared/ui/IconButton";
+import { PromptDialog } from "../shared/PromptDialog";
 import type { HostUiRecord as HostRecord } from "@hypershell/shared";
 import type { PluginHostAction, PluginHostContext } from "@hypershell/plugin-api";
 import { loadCollapsedGroups, saveCollapsedGroups } from "./collapsedGroups";
@@ -42,13 +45,14 @@ export interface SidebarHostListProps {
   onEdit: (host: HostRecord) => void;
   onDuplicate: (host: HostRecord) => void;
   onDelete: (host: HostRecord) => void;
+  onRename: (host: HostRecord, name: string) => void;
   onToggleFavorite: (host: HostRecord) => void;
   onCopyHostname: (host: HostRecord) => void;
   onCopyAddress: (host: HostRecord) => void;
   onSetColor: (host: HostRecord, color: string | null) => void;
   onReorder: (items: Array<{ id: string; sortOrder: number; group: string }>) => void;
   onNewHost: () => void;
-  hostContextPlugins?: Array<{ id: string; name: string; placement: "workspace.tab" | "workspace.secondarySidebar" | "workspace.panel" }>;
+  hostContextPlugins?: Array<{ id: string; name: string; icon?: string; placement: "workspace.tab" | "workspace.secondarySidebar" | "workspace.panel" }>;
   onOpenPlugin?: (pluginId: string, placement: "workspace.tab" | "workspace.secondarySidebar" | "workspace.panel", hostId: string, title: string) => void;
 }
 
@@ -202,6 +206,7 @@ export function SidebarHostList({
   onEdit,
   onDuplicate,
   onDelete,
+  onRename,
   onToggleFavorite,
   onCopyHostname,
   onCopyAddress,
@@ -219,6 +224,8 @@ export function SidebarHostList({
   const [resolvedHostActionLabels, setResolvedHostActionLabels] = useState<Record<string, string>>({});
   const [activeId, setActiveId] = useState<string | null>(null);
   const [selectedHostId, setSelectedHostId] = useState<string | null>(null);
+  const [hostInfoDialog, setHostInfoDialog] = useState<{ host: HostRecord; info: HostConnectionInfo | null; loading: boolean } | null>(null);
+  const [renameTarget, setRenameTarget] = useState<HostRecord | null>(null);
   const [filterQuery, setFilterQuery] = useState("");
   const [selectedTagIds, setSelectedTagIds] = useState<string[]>([]);
   const [hostReachabilityById, setHostReachabilityById] = useState<
@@ -237,10 +244,9 @@ export function SidebarHostList({
     }
 
     const host = contextMenu.host as PluginHostContext;
-    void Promise.all(builtinHostActions.map(async (item) => {
-      if (!item.resolveLabel) return [item.id, item.label] as const;
+    void Promise.all(builtinHostActions.filter((item) => item.resolveLabel).map(async (item) => {
       try {
-        return [item.id, await item.resolveLabel(host)] as const;
+        return [item.id, await item.resolveLabel!(host)] as const;
       } catch {
         return [item.id, item.label] as const;
       }
@@ -517,46 +523,59 @@ export function SidebarHostList({
       ),
     },
     { label: "", action: () => {}, separator: true },
+    ...builtinHostActions.filter((item) => item.group === "plugin").map((item): ContextMenuAction => ({
+      label: (resolvedHostActionLabels[item.id] ?? t(item.label)).replace("Last connected:", `${t("Last connected")}:`).replace("Never", t("Never")),
+      disabled: item.disabled,
+      action: () => { void item.execute(host); },
+      icon: <PluginIcon iconPath={item.icon} size={14} />,
+    })),
+    ...hostContextPlugins.map((plugin): ContextMenuAction => ({
+      label: t(plugin.name),
+      action: () => onOpenPlugin?.(plugin.id, plugin.placement, host.id, plugin.name),
+      icon: <PluginIcon iconPath={plugin.icon} size={14} />,
+    })),
+    { label: "", action: () => {}, separator: true },
     {
       label: "color-picker",
       action: () => {},
       customContent: (
-        <div className="flex items-center gap-1.5 px-3 py-1.5">
+        <div className="px-3 py-1.5">
+          <div className="mb-1.5 text-text-muted">{t("Color marker")}</div>
+          <div className="flex items-center gap-1.5">
           {HOST_COLORS.map((color) => (
             <button
               key={color}
               type="button"
               onClick={() => { onSetColor(host, color); setContextMenu(null); }}
               className={`color-swatch color-swatch-${color} h-4 w-4 rounded-full transition-transform hover:scale-125 ${host.color === color ? "ring-2 ring-white/70 ring-offset-1 ring-offset-base-800" : ""}`}
-              title={color.charAt(0).toUpperCase() + color.slice(1)}
+              title={t(color.charAt(0).toUpperCase() + color.slice(1))}
             />
           ))}
           <button
             type="button"
             onClick={() => { onSetColor(host, null); setContextMenu(null); }}
             className="ml-0.5 flex h-4 w-4 items-center justify-center rounded-full text-text-muted hover:text-text-primary transition-colors"
-            title="Clear Color"
+            title={t("Clear Color")}
           >
             <svg width="12" height="12" viewBox="0 0 16 16" fill="none">
               <circle cx="8" cy="8" r="5" stroke="currentColor" strokeWidth="1.5" />
               <path d="M5 5L11 11" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
             </svg>
           </button>
+          </div>
         </div>
       ),
     },
     { label: "", action: () => {}, separator: true },
-    ...(builtinHostActions.length > 0 ? [
-      { label: "", action: () => {}, separator: true } as ContextMenuAction,
-      ...builtinHostActions.map((item): ContextMenuAction => ({
-        label: resolvedHostActionLabels[item.id] ?? item.label,
-        disabled: item.disabled,
-        action: () => { void item.execute(host); },
-      })),
-    ] : []),
+    ...builtinHostActions.filter((item) => item.group === "connection").map((item): ContextMenuAction => ({
+      label: (resolvedHostActionLabels[item.id] ?? t(item.label)).replace("Last connected:", `${t("Last connected")}:`).replace("Never", t("Never")),
+      disabled: item.disabled,
+      action: () => { void item.execute(host); },
+      icon: <PluginIcon iconPath={item.icon} size={14} />,
+    })),
     { label: "", action: () => {}, separator: true },
     {
-      label: "Delete",
+      label: t("Delete"),
       action: () => onDelete(host),
       danger: true,
       icon: (
@@ -567,18 +586,32 @@ export function SidebarHostList({
         </svg>
       ),
     },
-    ...(hostContextPlugins.length > 0 ? [
-      { label: "", action: () => {}, separator: true } as ContextMenuAction,
-      ...hostContextPlugins.map((plugin): ContextMenuAction => ({
-        label: plugin.name,
-        action: () => onOpenPlugin?.(plugin.id, plugin.placement, host.id, plugin.name),
-        icon: (
-          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-            <path d="M6 2v3H3a1 1 0 0 0-1 1v4a1 1 0 0 0 1 1h3v3h4v-3h3a1 1 0 0 0 1-1V6a1 1 0 0 0-1-1h-3V2H6Z" stroke="currentColor" strokeWidth="1.3" strokeLinejoin="round" />
-          </svg>
-        ),
-      })),
-    ] : []),
+    {
+      label: t("Rename"),
+      action: () => setRenameTarget(host),
+      icon: (
+        <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+          <path d="M3 11.8 11.6 3.2a1.4 1.4 0 0 1 2 2L5 13.8 2.5 14.5 3 11.8Z" stroke="currentColor" strokeWidth="1.3" strokeLinejoin="round" />
+        </svg>
+      ),
+    },
+    {
+      label: t("Properties"),
+      action: () => {
+        setHostInfoDialog({ host, info: null, loading: true });
+        void getShell().getHostConnectionInfo({ hostId: host.id }).then((info) => {
+          setHostInfoDialog((current) => current?.host.id === host.id ? { host, info, loading: false } : current);
+        }).catch(() => {
+          setHostInfoDialog((current) => current?.host.id === host.id ? { host, info: null, loading: false } : current);
+        });
+      },
+      icon: (
+        <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+          <circle cx="8" cy="8" r="6" stroke="currentColor" strokeWidth="1.4" />
+          <path d="M8 7v4M8 5h.01" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+        </svg>
+      ),
+    },
   ];
 
   return (
@@ -783,6 +816,74 @@ export function SidebarHostList({
           </div>
         ) : null}
       </DragOverlay>
+      {hostInfoDialog && (
+        <div
+          role="presentation"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
+          onClick={(event) => { if (event.target === event.currentTarget) setHostInfoDialog(null); }}
+        >
+          <section role="dialog" aria-modal="true" aria-labelledby="host-info-title" className="w-full max-w-xl rounded-md border border-border bg-base-800 shadow-overlay">
+            <header className="flex items-center justify-between border-b border-border px-4 py-3">
+              <div className="min-w-0">
+                <h2 id="host-info-title" className="truncate text-sm font-semibold text-text-primary">{t("Properties")}</h2>
+                <p className="mt-0.5 truncate text-xs text-text-muted">{hostInfoDialog.host.name} · {hostInfoDialog.host.username}@{hostInfoDialog.host.hostname}:{hostInfoDialog.host.port}</p>
+              </div>
+              <IconButton variant="ghost" title={t("Close")} aria-label={t("Close")} onClick={() => setHostInfoDialog(null)}>
+                <span aria-hidden="true">×</span>
+              </IconButton>
+            </header>
+            <div className="max-h-[65vh] overflow-y-auto p-4">
+              {hostInfoDialog.loading ? (
+                <p className="text-sm text-text-muted">{t("Loading...")}</p>
+              ) : !hostInfoDialog.info ? (
+                <p className="text-sm text-text-muted">{t("No saved connection information. Connect to this host to collect it.")}</p>
+              ) : (
+                <div className="space-y-4 text-xs">
+                  <section>
+                    <h3 className="mb-2 font-semibold text-text-secondary">{t("System information")}</h3>
+                    <dl className="grid grid-cols-[minmax(120px,auto)_1fr] gap-x-4 gap-y-1.5">
+                      {([
+                        ["Operating system", hostInfoDialog.info.operatingSystem], ["Hostname", hostInfoDialog.info.hostname], ["Kernel", hostInfoDialog.info.kernel],
+                        ["Architecture", hostInfoDialog.info.architecture], ["CPU", hostInfoDialog.info.cpu],
+                        ["Memory", hostInfoDialog.info.memory], ["Uptime", hostInfoDialog.info.uptime],
+                      ] as const).map(([label, value]) => <InfoRow key={label} label={t(label)} value={value} />)}
+                    </dl>
+                  </section>
+                  <section className="border-t border-border pt-4">
+                    <h3 className="mb-2 font-semibold text-text-secondary">{t("SSH negotiated algorithms")}</h3>
+                    <dl className="grid grid-cols-[minmax(120px,auto)_1fr] gap-x-4 gap-y-1.5">
+                      {([
+                        ["Key exchange", hostInfoDialog.info.keyExchange], ["Host key", hostInfoDialog.info.hostKey],
+                        ["Cipher client to server", hostInfoDialog.info.cipherClientToServer], ["MAC client to server", hostInfoDialog.info.macClientToServer],
+                        ["Cipher server to client", hostInfoDialog.info.cipherServerToClient], ["MAC server to client", hostInfoDialog.info.macServerToClient],
+                      ] as const).map(([label, value]) => <InfoRow key={label} label={t(label)} value={value} />)}
+                    </dl>
+                  </section>
+                  <p className="border-t border-border pt-3 text-[11px] text-text-muted">{t("Last collected")}: {new Date(hostInfoDialog.info.collectedAt).toLocaleString()}</p>
+                </div>
+              )}
+            </div>
+          </section>
+        </div>
+      )}
+      <PromptDialog
+        open={renameTarget !== null}
+        title={t("Rename host")}
+        label={t("Enter a new name for this host.")}
+        defaultValue={renameTarget?.name ?? ""}
+        placeholder={t("Host name")}
+        confirmLabel={t("Rename")}
+        cancelLabel={t("Cancel")}
+        onConfirm={(name) => {
+          if (renameTarget) onRename(renameTarget, name);
+          setRenameTarget(null);
+        }}
+        onCancel={() => setRenameTarget(null)}
+      />
     </DndContext>
   );
+}
+
+function InfoRow({ label, value }: { label: string; value: string | null }) {
+  return <><dt className="text-text-muted">{label}</dt><dd className="break-all font-mono text-text-primary">{value ?? "-"}</dd></>;
 }

@@ -7,6 +7,7 @@ const installedPluginSchema = z.object({
   manifest: pluginManifestSchema,
   installedAt: z.string(),
   grantedPermissions: z.array(pluginPermissionSchema),
+  enabled: z.boolean(),
   runtimeAvailable: z.literal(true),
 });
 const installedPluginsSchema = z.array(installedPluginSchema);
@@ -39,6 +40,7 @@ export interface PluginsApi {
   internalPluginsSetEnabled(request: { id: string; enabled: boolean }): Promise<{ restartRequired: boolean }>;
   internalPluginsInvoke(request: { pluginId: string; method: string; payload: unknown }): Promise<unknown>;
   pluginsList(): Promise<ExternalPlugin[]>;
+  pluginsSetEnabled(request: { id: string; enabled: boolean }): Promise<{ restartRequired: boolean }>;
   pluginsUpdate(id: string): Promise<ExternalPlugin | null>;
   pluginsRestart(): Promise<void>;
   pluginsInstall(locale?: "en" | "zh-CN"): Promise<{ token: string; manifest: z.infer<typeof pluginManifestSchema>; action: "install" | "update" } | null>;
@@ -67,6 +69,12 @@ export function createPluginsApi(ipcRenderer: PreloadIpcRenderer, _logger: Prelo
     },
     async pluginsList() {
       return installedPluginsSchema.parse(await ipcRenderer.invoke(ipcChannels.plugins.list));
+    },
+    async pluginsSetEnabled(request) {
+      const parsed = z.object({ id: z.string().min(1).max(80), enabled: z.boolean() }).strict().parse(request);
+      return z.object({ restartRequired: z.boolean() }).parse(
+        await ipcRenderer.invoke(ipcChannels.plugins.setEnabled, parsed)
+      );
     },
     async pluginsUpdate(id) {
       const result: unknown = await ipcRenderer.invoke(ipcChannels.plugins.update, z.string().parse(id));

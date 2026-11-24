@@ -9,21 +9,22 @@ vi.mock("electron", () => ({}));
 function createFakeApp() {
   const listeners = {
     activate: [] as Array<() => void>,
-    "before-quit": [] as Array<() => void>
+    "before-quit": [] as Array<() => void>,
+    "will-quit": [] as Array<() => void>
   };
 
   return {
     whenReady: vi.fn(async () => {}),
-    on(event: "activate" | "before-quit", listener: () => void) {
+    on(event: "activate" | "before-quit" | "will-quit", listener: () => void) {
       listeners[event].push(listener);
     },
     quit: vi.fn(),
-    emit(event: "activate" | "before-quit") {
+    emit(event: "activate" | "before-quit" | "will-quit") {
       for (const listener of listeners[event]) {
         listener();
       }
     },
-    listenerCount(event: "activate" | "before-quit") {
+    listenerCount(event: "activate" | "before-quit" | "will-quit") {
       return listeners[event].length;
     }
   };
@@ -60,7 +61,7 @@ function createHostMonitor() {
 }
 
 describe("createMainProcessLifecycle", () => {
-  it("boots, recreates the tray when the window is recreated, and cleans up before quit", async () => {
+  it("keeps IPC registered through window shutdown and cleans up when the app will quit", async () => {
     const app = createFakeApp();
     const firstWindow = createWindow("window-1");
     const secondWindow = createWindow("window-2");
@@ -182,14 +183,17 @@ describe("createMainProcessLifecycle", () => {
 
     app.emit("before-quit");
 
-    expect(cleanupIpc).toHaveBeenCalledTimes(1);
+    expect(cleanupIpc).not.toHaveBeenCalled();
     expect(hostMonitor.stop).toHaveBeenCalledTimes(1);
     expect(secondTray.destroy).toHaveBeenCalledTimes(1);
 
     app.emit("before-quit");
-    expect(cleanupIpc).toHaveBeenCalledTimes(1);
+    expect(cleanupIpc).not.toHaveBeenCalled();
     expect(hostMonitor.stop).toHaveBeenCalledTimes(1);
     expect(secondTray.destroy).toHaveBeenCalledTimes(1);
+
+    app.emit("will-quit");
+    expect(cleanupIpc).toHaveBeenCalledTimes(1);
   });
 
   it("accepts early beforeQuit and can bootstrap afterward", async () => {
@@ -325,7 +329,7 @@ describe("createMainProcessLifecycle", () => {
 
     app.emit("before-quit");
 
-    expect(cleanupTwo).toHaveBeenCalledTimes(1);
+    expect(cleanupTwo).not.toHaveBeenCalled();
     expect(secondHostMonitor.stop).toHaveBeenCalledTimes(1);
     expect(secondTray.destroy).toHaveBeenCalledTimes(1);
     expect(cleanupThree).not.toHaveBeenCalled();
@@ -340,13 +344,14 @@ describe("createMainProcessLifecycle", () => {
     expect(registerIpc).toHaveBeenCalledTimes(3);
     expect(cleanupTwo).toHaveBeenCalledTimes(1);
     expect(thirdHostMonitor.start).toHaveBeenCalledTimes(1);
+    expect(cleanupTwo).toHaveBeenCalledTimes(1);
 
     app.emit("before-quit");
-    expect(cleanupThree).toHaveBeenCalledTimes(1);
+    expect(cleanupThree).not.toHaveBeenCalled();
     expect(thirdHostMonitor.stop).toHaveBeenCalledTimes(1);
     expect(thirdTray.destroy).toHaveBeenCalledTimes(1);
 
-    app.emit("before-quit");
+    app.emit("will-quit");
     expect(cleanupThree).toHaveBeenCalledTimes(1);
     expect(thirdHostMonitor.stop).toHaveBeenCalledTimes(1);
     expect(thirdTray.destroy).toHaveBeenCalledTimes(1);

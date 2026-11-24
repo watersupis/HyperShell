@@ -82,5 +82,5 @@ extraResources:
       - "**/*"
 publish:
   provider: github
-  owner: tomertec
+  owner: watersupis
   repo: HyperShell

@@ -149,6 +149,7 @@ export function HostForm({
   onSubmit,
   host,
 }: HostFormProps) {
+  const t = (key: string) => host.i18n.translate(key, host.i18n.getLocale());
   const Button = host.ui.Button as ComponentType<any>;
   const Input = host.ui.Input as PluginInputComponent;
   const Select = host.ui.Select as PluginSelectComponent;
@@ -285,14 +286,14 @@ export function HostForm({
     try {
       const result = await host.sshKeys.convertPpk({ ppkPath: value.identityFile });
       if (!result) {
-        toast.error("PPK conversion not available.");
+        toast.error(t("PPK conversion not available."));
         return;
       }
       if (result.success && result.outputPath) {
-        toast.success("PPK key converted to OpenSSH format.");
+        toast.success(t("PPK key converted to OpenSSH format."));
         setValue({ ...value, identityFile: result.outputPath });
       } else {
-        toast.error(result.error ?? "Conversion failed.");
+        toast.error(result.error ?? t("Conversion failed."));
       }
     } catch (err) {
       toast.error(`Conversion failed: ${err instanceof Error ? err.message : String(err)}`);
@@ -304,18 +305,18 @@ export function HostForm({
   const errors = useMemo(() => {
     const e: Record<string, string | null> = {};
     e.hostname = value.hostname && !isValidHostname(value.hostname)
-      ? "Enter a valid DNS name, IPv4, IPv6, or \"localhost\"."
+      ? t("Enter a valid DNS name, IPv4, IPv6, or \"localhost\".")
       : !value.hostname
-        ? "Hostname is required."
+        ? t("Hostname is required.")
         : null;
     e.port = !isValidPort(value.port)
-      ? "Port must be between 1 and 65535."
+      ? t("Port must be between 1 and 65535.")
       : null;
     e.password =
       value.authMethod === "password" &&
       value.savePassword &&
       !(value.password ?? "").trim()
-        ? "Password is required when saving credentials."
+        ? t("Password is required when saving credentials.")
         : null;
     return e;
   }, [value.authMethod, value.hostname, value.password, value.port, value.savePassword]);
@@ -325,10 +326,10 @@ export function HostForm({
       value.envVars.map((item) => {
         const trimmedName = item.name.trim();
         if (trimmedName.length === 0) {
-          return "Variable name is required.";
+          return t("Variable name is required.");
         }
         if (!ENV_VAR_NAME_REGEX.test(trimmedName)) {
-          return "Use A-Z, 0-9, and _. First character must be a letter or _.";
+          return t("Use A-Z, 0-9, and _. First character must be a letter or _.");
         }
         return null;
       }),
@@ -348,7 +349,7 @@ export function HostForm({
     }
     const parsed = new Date(value.passwordSavedAt);
     if (Number.isNaN(parsed.getTime())) {
-      return "Saved";
+      return t("Saved");
     }
     return `Saved ${new Intl.DateTimeFormat(undefined, {
       dateStyle: "medium",
@@ -535,7 +536,7 @@ export function HostForm({
       >
         {/* --- Connection --- */}
         <div className="grid gap-4">
-          <SectionLabel className="px-0 pt-3 pb-1">Connection</SectionLabel>
+          <SectionLabel className="px-0 pt-3 pb-1">{t("Connection")}</SectionLabel>
 
           <div className="flex flex-col gap-1">
             <div className="flex items-center justify-between gap-2">
@@ -543,14 +544,14 @@ export function HostForm({
                 htmlFor={`${formId}-hostProfile`}
                 className="text-xs font-medium text-text-secondary"
               >
-                Profile
+                {t("Profile")}
               </label>
               <Button
                 variant="outline"
                 size="sm"
                 onClick={() => setProfileManagerOpen(true)}
               >
-                Manage Profiles
+                {t("Manage Profiles")}
               </Button>
             </div>
             <Select
@@ -558,7 +559,7 @@ export function HostForm({
               value={value.hostProfileId ?? ""}
               onChange={(event) => applyHostProfile(event.target.value)}
             >
-              <option value="">No profile</option>
+              <option value="">{t("No profile")}</option>
               {hostProfiles.map((profile) => (
                 <option key={profile.id} value={profile.id}>
                   {profile.name}
@@ -567,13 +568,13 @@ export function HostForm({
             </Select>
             {selectedHostProfile && (
               <span className="text-[11px] text-text-muted">
-                Applying profile defaults from "{selectedHostProfile.name}". You can still override any field below.
+                {t('Applying profile defaults from "')}{selectedHostProfile.name}{t('". You can still override any field below.')}
               </span>
             )}
           </div>
 
           <label htmlFor={`${formId}-name`} className="flex flex-col gap-1">
-            <span className="text-xs font-medium text-text-secondary">Name</span>
+            <span className="text-xs font-medium text-text-secondary">{t("Name")}</span>
             <Input
               id={`${formId}-name`}
               value={value.name}
@@ -582,7 +583,7 @@ export function HostForm({
           </label>
 
           <label htmlFor={`${formId}-hostname`} className="flex flex-col gap-1">
-            <span className="text-xs font-medium text-text-secondary">Hostname</span>
+            <span className="text-xs font-medium text-text-secondary">{t("Hostname")}</span>
             <Input
               id={`${formId}-hostname`}
               value={value.hostname}
@@ -591,13 +592,13 @@ export function HostForm({
               placeholder="web-01.example.com"
             />
             {touched.hostname && errors.hostname && (
-              <span className="text-[11px] text-danger">{errors.hostname}</span>
+              <span className="text-[11px] text-danger">{t(errors.hostname)}</span>
             )}
           </label>
 
           <div className="grid grid-cols-2 gap-3">
             <label htmlFor={`${formId}-port`} className="flex flex-col gap-1">
-              <span className="text-xs font-medium text-text-secondary">Port</span>
+              <span className="text-xs font-medium text-text-secondary">{t("Port")}</span>
               <Input
                 id={`${formId}-port`}
                 type="number"
@@ -608,11 +609,11 @@ export function HostForm({
                 onBlur={() => setTouched((t) => ({ ...t, port: true }))}
               />
               {touched.port && errors.port && (
-                <span className="text-[11px] text-danger">{errors.port}</span>
+                <span className="text-[11px] text-danger">{t(errors.port)}</span>
               )}
             </label>
             <label htmlFor={`${formId}-username`} className="flex flex-col gap-1">
-              <span className="text-xs font-medium text-text-secondary">Username</span>
+              <span className="text-xs font-medium text-text-secondary">{t("Username")}</span>
               <Input
                 id={`${formId}-username`}
                 value={value.username}
@@ -624,21 +625,21 @@ export function HostForm({
 
         {/* --- Authentication --- */}
         <div className="grid gap-4 border-t border-border/40">
-          <SectionLabel className="px-0 pt-3 pb-1">Authentication</SectionLabel>
+          <SectionLabel className="px-0 pt-3 pb-1">{t("Authentication")}</SectionLabel>
 
           <div className="flex flex-col gap-1">
             <label
               htmlFor={`${formId}-identityFile`}
               className="text-xs font-medium text-text-secondary"
             >
-              SSH Key
+              {t("SSH Key")}
             </label>
             <Select
               id={`${formId}-identityFile`}
               value={value.identityFile}
               onChange={(e) => setValue({ ...value, identityFile: e.target.value })}
             >
-              <option value="">Auto-detect</option>
+              <option value="">{t("Auto-detect")}</option>
               {sshKeys.map((key) => (
                 <option key={key} value={key}>
                   {key.replace(/^.*[\\/]\.ssh[\\/]/, "")}
@@ -651,7 +652,7 @@ export function HostForm({
               )}
             </Select>
             {identityWarning && (
-              <span className="text-[11px] text-warning">{identityWarning}</span>
+              <span className="text-[11px] text-warning">{t(identityWarning)}</span>
             )}
             {isPpkSelected && (
               <div className="flex items-center gap-2 rounded-md border border-warning/30 bg-warning/10 px-3 py-2">
@@ -659,7 +660,7 @@ export function HostForm({
                   <path d="M8 1.5a6.5 6.5 0 100 13 6.5 6.5 0 000-13zM8 5v3.5M8 10.5h.01" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" />
                 </svg>
                 <span className="text-[11px] text-warning flex-1">
-                  This is a PuTTY PPK key. It must be converted to OpenSSH format before use.
+                  {t("This is a PuTTY PPK key. It must be converted to OpenSSH format before use.")}
                 </span>
                 <Button
                   variant="outline"
@@ -667,14 +668,14 @@ export function HostForm({
                   disabled={ppkConverting}
                   onClick={() => void handleConvertPpk()}
                 >
-                  {ppkConverting ? "Converting..." : "Convert"}
+                  {ppkConverting ? t("Converting...") : t("Convert")}
                 </Button>
               </div>
             )}
           </div>
 
           <label htmlFor={`${formId}-authMethod`} className="flex flex-col gap-1">
-            <span className="text-xs font-medium text-text-secondary">Method</span>
+            <span className="text-xs font-medium text-text-secondary">{t("Method")}</span>
             <Select
               id={`${formId}-authMethod`}
               value={value.authMethod}
@@ -683,11 +684,11 @@ export function HostForm({
                 setValue((previous) => applyAuthMethodSelection(previous, nextMethod));
               }}
             >
-              <option value="default">Default (SSH config)</option>
-              <option value="password">Password</option>
-              <option value="keyfile">Key File</option>
-              <option value="agent">SSH Agent</option>
-              <option value="op-reference">1Password Reference</option>
+              <option value="default">{t("Default (SSH config)")}</option>
+              <option value="password">{t("Password")}</option>
+              <option value="keyfile">{t("Key File")}</option>
+              <option value="agent">{t("SSH Agent")}</option>
+              <option value="op-reference">{t("1Password Reference")}</option>
             </Select>
           </label>
 
@@ -696,7 +697,7 @@ export function HostForm({
               {value.hasSavedPassword && !value.clearSavedPassword && (
                 <div className="flex items-center gap-2">
                   <span className="inline-flex items-center rounded-full border border-success/30 bg-success/10 px-2 py-0.5 text-[11px] font-medium text-success">
-                    {passwordSavedLabel ?? "Password saved securely"}
+                    {passwordSavedLabel ? t(passwordSavedLabel) : t("Password saved securely")}
                   </span>
                   <span className="text-[11px] text-text-muted">
                     A password is already saved for this host.
@@ -718,7 +719,7 @@ export function HostForm({
                   className="rounded border-border accent-accent"
                 />
                 <span className="text-xs font-medium text-text-secondary">
-                  {value.hasSavedPassword ? "Replace saved password" : "Save password securely"}
+                  {value.hasSavedPassword ? t("Replace saved password") : t("Save password securely")}
                 </span>
               </label>
 
@@ -737,13 +738,13 @@ export function HostForm({
                     }
                     className="rounded border-border accent-accent"
                   />
-                  <span className="text-xs font-medium text-text-secondary">Remove saved password</span>
+                  <span className="text-xs font-medium text-text-secondary">{t("Remove saved password")}</span>
                 </label>
               )}
 
               {value.savePassword && (
                 <label htmlFor={`${formId}-password`} className="flex flex-col gap-1">
-                  <span className="text-xs font-medium text-text-secondary">Password</span>
+                  <span className="text-xs font-medium text-text-secondary">{t("Password")}</span>
                   <Input
                     id={`${formId}-password`}
                     type="password"
@@ -752,7 +753,7 @@ export function HostForm({
                     autoComplete="new-password"
                   />
                   {errors.password && (
-                    <span className="text-[11px] text-danger">{errors.password}</span>
+                    <span className="text-[11px] text-danger">{t(errors.password)}</span>
                   )}
                 </label>
               )}
@@ -772,7 +773,7 @@ export function HostForm({
                   id={`${formId}-keyfilePath`}
                   value={value.identityFile}
                   onChange={(e) => setValue({ ...value, identityFile: e.target.value })}
-                  placeholder="Path to SSH private key"
+                  placeholder={t("Path to SSH private key")}
                   className="flex-1"
                 />
                 <Button
@@ -781,8 +782,8 @@ export function HostForm({
                   onClick={() => {
                     void (async () => {
                       const filePath = await host.files.showOpenDialog({
-                        title: "Select SSH Key File",
-                        filters: [{ name: "All Files", extensions: ["*"] }],
+                        title: t("Select SSH Key File"),
+                        filters: [{ name: t("All Files"), extensions: ["*"] }],
                       });
                       if (filePath) {
                         setValue({ ...value, identityFile: filePath });
@@ -790,7 +791,7 @@ export function HostForm({
                     })();
                   }}
                   className="shrink-0"
-                  title="Browse for key file"
+                  title={t("Browse for key file")}
                 >
                   <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
                     <path d="M2 13h12M8 3v7M4 7l4-4 4 4" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" />
@@ -802,7 +803,7 @@ export function HostForm({
 
           {value.authMethod === "agent" && (
             <label htmlFor={`${formId}-agentKind`} className="flex flex-col gap-1">
-              <span className="text-xs font-medium text-text-secondary">Agent Type</span>
+              <span className="text-xs font-medium text-text-secondary">{t("Agent Type")}</span>
               <Select
                 id={`${formId}-agentKind`}
                 value={value.agentKind}
@@ -813,9 +814,9 @@ export function HostForm({
                   })
                 }
               >
-                <option value="system">System SSH Agent</option>
-                <option value="pageant">Pageant</option>
-                <option value="1password">1Password SSH Agent</option>
+                <option value="system">{t("System SSH Agent")}</option>
+                <option value="pageant">{t("Pageant")}</option>
+                <option value="1password">{t("1Password SSH Agent")}</option>
               </Select>
             </label>
           )}
@@ -840,7 +841,7 @@ export function HostForm({
                   variant="outline"
                   size="sm"
                   onClick={() => setOpPickerOpen(true)}
-                  title="Browse 1Password vault"
+                  title={t("Browse 1Password vault")}
                   className="shrink-0"
                 >
                   <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
@@ -849,7 +850,7 @@ export function HostForm({
                 </Button>
               </div>
               <span className="text-[11px] text-text-muted">
-                Enter an <code>op://</code> reference or browse your vault.
+                {t("Enter an op:// reference or browse your vault.")}
               </span>
               <OpPickerModal
                 open={opPickerOpen}
@@ -863,10 +864,10 @@ export function HostForm({
 
         {/* --- Organization --- */}
         <div className="grid gap-4 border-t border-border/40">
-          <SectionLabel className="px-0 pt-3 pb-1">Organization</SectionLabel>
+          <SectionLabel className="px-0 pt-3 pb-1">{t("Organization")}</SectionLabel>
 
           <label htmlFor={`${formId}-group`} className="flex flex-col gap-1">
-            <span className="text-xs font-medium text-text-secondary">Group</span>
+            <span className="text-xs font-medium text-text-secondary">{t("Group")}</span>
             <Input
               id={`${formId}-group`}
               value={value.group}
@@ -876,19 +877,19 @@ export function HostForm({
 
           <div className="flex flex-col gap-2">
             <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-medium text-text-secondary">Tags</span>
+              <span className="text-xs font-medium text-text-secondary">{t("Tags")}</span>
               <Button
                 variant="outline"
                 size="sm"
                 onClick={() => setTagManagerOpen(true)}
               >
-                Manage Tags
+                {t("Manage Tags")}
               </Button>
             </div>
 
             {tags.length === 0 ? (
               <p className="rounded-md border border-border/60 bg-base-900/40 px-3 py-2 text-[11px] text-text-muted">
-                No tags defined yet. Use "Manage Tags" to create reusable labels.
+                {t("No tags defined yet. Use Manage Tags to create reusable labels.")}
               </p>
             ) : (
               <div className="flex flex-wrap gap-2">
@@ -919,26 +920,26 @@ export function HostForm({
             <span className="text-[11px] text-text-muted">
               {selectedTags.length > 0
                 ? `Selected: ${selectedTagSummary}`
-                : "No tags selected."}
+                : t("No tags selected.")}
             </span>
           </div>
         </div>
 
         {/* --- Advanced --- */}
         <div className="grid gap-4 border-t border-border/40">
-          <SectionLabel className="px-0 pt-3 pb-1">Advanced</SectionLabel>
+          <SectionLabel className="px-0 pt-3 pb-1">{t("Advanced")}</SectionLabel>
 
           <details open className="grid gap-3">
             <summary className="cursor-pointer select-none text-xs font-medium text-text-secondary">
-              Environment Variables
+              {t("Environment Variables")}
             </summary>
             <span className="text-[11px] text-text-muted">
-              Variables are applied when opening SSH terminal sessions for this host.
+              {t("Variables are applied when opening SSH terminal sessions for this host.")}
             </span>
 
             {value.envVars.length === 0 ? (
               <p className="text-[11px] text-text-muted">
-                No variables configured.
+                {t("No variables configured.")}
               </p>
             ) : (
               <div className="grid gap-2">
@@ -949,14 +950,14 @@ export function HostForm({
                   >
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-[11px] font-medium uppercase tracking-wide text-text-muted">
-                        Variable {index + 1}
+                        {t("Variable {number}").replace("{number}", String(index + 1))}
                       </span>
                       <Button
                         variant="ghost"
                         size="sm"
                         onClick={() => removeEnvVar(item.id)}
                       >
-                        Remove
+                        {t("Remove")}
                       </Button>
                     </div>
 
@@ -966,14 +967,14 @@ export function HostForm({
                         onChange={(event) =>
                           updateEnvVar(item.id, { name: event.target.value })
                         }
-                        placeholder="NAME"
+                        placeholder={t("Variable name")}
                       />
                       <Input
                         value={item.value}
                         onChange={(event) =>
                           updateEnvVar(item.id, { value: event.target.value })
                         }
-                        placeholder="value"
+                        placeholder={t("Value")}
                       />
                       <label className="flex items-center gap-2 px-1 text-xs font-medium text-text-secondary">
                         <input
@@ -984,13 +985,13 @@ export function HostForm({
                           }
                           className="rounded border-border accent-accent"
                         />
-                        Enabled
+                        {t("Enabled")}
                       </label>
                     </div>
 
                     {envVarNameErrors[index] && (
                       <span className="text-[11px] text-danger">
-                        {envVarNameErrors[index]}
+                        {t(envVarNameErrors[index])}
                       </span>
                     )}
                   </div>
@@ -1000,13 +1001,13 @@ export function HostForm({
 
             <div>
               <Button variant="outline" size="sm" onClick={addEnvVar}>
-                Add Variable
+                {t("Add Variable")}
               </Button>
             </div>
           </details>
 
           <label htmlFor={`${formId}-proxyJump`} className="flex flex-col gap-1">
-            <span className="text-xs font-medium text-text-secondary">Jump Host (ProxyJump)</span>
+            <span className="text-xs font-medium text-text-secondary">{t("Jump Host (ProxyJump)")}</span>
             <Input
               id={`${formId}-proxyJump`}
               value={value.proxyJump}
@@ -1014,12 +1015,12 @@ export function HostForm({
               placeholder="user@bastion:22"
             />
             <span className="text-[11px] text-text-muted">
-              SSH ProxyJump chain. Comma-separate for multi-hop (e.g. bastion1,bastion2).
+              {t("SSH ProxyJump chain. Comma-separate for multi-hop (e.g. bastion1,bastion2).")}
             </span>
           </label>
 
           <label htmlFor={`${formId}-keepAlive`} className="flex flex-col gap-1">
-            <span className="text-xs font-medium text-text-secondary">Keep-Alive Interval</span>
+            <span className="text-xs font-medium text-text-secondary">{t("Keep-Alive Interval")}</span>
             <div className="flex items-center gap-2">
               <Input
                 id={`${formId}-keepAlive`}
@@ -1027,12 +1028,12 @@ export function HostForm({
                 min={0}
                 value={value.keepAliveInterval}
                 onChange={(e) => setValue({ ...value, keepAliveInterval: e.target.value })}
-                placeholder="30"
+                placeholder={t("30")}
               />
-              <span className="text-[11px] text-text-muted shrink-0">seconds</span>
+              <span className="text-[11px] text-text-muted shrink-0">{t("seconds")}</span>
             </div>
             <span className="text-[11px] text-text-muted">
-              Leave empty for default (30s). Set to 0 to disable.
+              {t("Leave empty for default (30s). Set to 0 to disable.")}
             </span>
           </label>
 
@@ -1044,13 +1045,13 @@ export function HostForm({
               onChange={(e) => setValue({ ...value, autoReconnect: e.target.checked })}
               className="rounded border-border accent-accent"
             />
-            <span className="text-xs font-medium text-text-secondary">Auto-reconnect on disconnect</span>
+            <span className="text-xs font-medium text-text-secondary">{t("Auto-reconnect on disconnect")}</span>
           </label>
 
           {value.autoReconnect && (
             <div className="grid grid-cols-2 gap-3 pl-6">
               <label htmlFor={`${formId}-maxAttempts`} className="flex flex-col gap-1">
-                <span className="text-xs font-medium text-text-secondary">Max Attempts</span>
+                <span className="text-xs font-medium text-text-secondary">{t("Max Attempts")}</span>
                 <Input
                   id={`${formId}-maxAttempts`}
                   type="number"
@@ -1061,7 +1062,7 @@ export function HostForm({
                 />
               </label>
               <label htmlFor={`${formId}-baseInterval`} className="flex flex-col gap-1">
-                <span className="text-xs font-medium text-text-secondary">Base Interval</span>
+                <span className="text-xs font-medium text-text-secondary">{t("Base Interval")}</span>
                 <div className="flex items-center gap-2">
                   <Input
                     id={`${formId}-baseInterval`}
@@ -1071,7 +1072,7 @@ export function HostForm({
                     value={value.reconnectBaseInterval}
                     onChange={(e) => setValue({ ...value, reconnectBaseInterval: Number(e.target.value) || HOST_OPTION_DEFAULTS.reconnectBaseInterval })}
                   />
-                  <span className="text-[11px] text-text-muted shrink-0">sec</span>
+                  <span className="text-[11px] text-text-muted shrink-0">{t("sec")}</span>
                 </div>
               </label>
             </div>
@@ -1086,9 +1087,9 @@ export function HostForm({
               className="rounded border-border accent-accent"
             />
             <div>
-              <span className="text-xs font-medium text-text-secondary">Detect tmux sessions on connect</span>
+              <span className="text-xs font-medium text-text-secondary">{t("Detect tmux sessions on connect")}</span>
               {value.tmuxDetect && value.authMethod === "password" && (
-                <span className="block text-[11px] text-warning mt-0.5">Requires key-based auth — password-only hosts cannot be probed</span>
+                <span className="block text-[11px] text-warning mt-0.5">{t("Requires key-based auth - password-only hosts cannot be probed")}</span>
               )}
             </div>
           </label>
@@ -1102,8 +1103,8 @@ export function HostForm({
               className="rounded border-border accent-accent"
             />
             <div>
-              <span className="text-xs font-medium text-text-secondary">Report the running command in the tab title</span>
-              <span className="block text-[11px] text-text-muted mt-0.5">Sends a one-line hook to bash/zsh when the session opens.</span>
+              <span className="text-xs font-medium text-text-secondary">{t("Report the running command in the tab title")}</span>
+              <span className="block text-[11px] text-text-muted mt-0.5">{t("Sends a one-line hook to bash/zsh when the session opens.")}</span>
             </div>
           </label>
         </div>

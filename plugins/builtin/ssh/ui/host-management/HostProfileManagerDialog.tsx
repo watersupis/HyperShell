@@ -56,6 +56,7 @@ export function HostProfileManagerDialog({
   onProfilesChanged,
   host,
 }: HostProfileManagerDialogProps) {
+  const t = (key: string) => host.i18n.translate(key, host.i18n.getLocale());
   const Modal = host.Modal as ComponentType<any>;
   const Button = host.ui.Button as ComponentType<any>;
   const Input = host.ui.Input as PluginInputComponent;
@@ -78,7 +79,7 @@ export function HostProfileManagerDialog({
         return items[0]?.id ?? null;
       });
     } catch (error) {
-      toast.error(`Failed to load host profiles: ${error instanceof Error ? error.message : String(error)}`);
+      toast.error(`${t("Failed to load host profiles")}: ${error instanceof Error ? error.message : String(error)}`);
     }
   }, [host, onProfilesChanged]);
 
@@ -108,19 +109,19 @@ export function HostProfileManagerDialog({
 
   const saveProfile = useCallback(async () => {
     if (!host.isAvailable()) {
-      toast.error("Host profile API is unavailable.");
+      toast.error(t("Host profile API is unavailable."));
       return;
     }
 
     const trimmedName = draft.name.trim();
     if (!trimmedName) {
-      toast.error("Profile name is required.");
+      toast.error(t("Profile name is required."));
       return;
     }
 
     const parsedPort = Number.parseInt(draft.defaultPort.trim(), 10);
     if (!Number.isFinite(parsedPort) || parsedPort < 1 || parsedPort > 65535) {
-      toast.error("Default port must be between 1 and 65535.");
+      toast.error(t("Default port must be between 1 and 65535."));
       return;
     }
 
@@ -128,7 +129,7 @@ export function HostProfileManagerDialog({
     const parsedKeepAlive =
       trimmedKeepAlive.length === 0 ? null : Number.parseInt(trimmedKeepAlive, 10);
     if (parsedKeepAlive != null && (!Number.isFinite(parsedKeepAlive) || parsedKeepAlive < 0)) {
-      toast.error("Keep-alive interval must be empty or a non-negative number.");
+      toast.error(t("Keep-alive interval must be empty or a non-negative number."));
       return;
     }
 
@@ -148,9 +149,9 @@ export function HostProfileManagerDialog({
       });
       await loadProfiles();
       setSelectedId(saved.id);
-      toast.success(selectedProfile ? "Profile updated." : "Profile created.");
+      toast.success(t(selectedProfile ? "Profile updated." : "Profile created."));
     } catch (error) {
-      toast.error(`Failed saving profile: ${error instanceof Error ? error.message : String(error)}`);
+      toast.error(`${t("Failed saving profile")}: ${error instanceof Error ? error.message : String(error)}`);
     } finally {
       setIsSaving(false);
     }
@@ -160,7 +161,7 @@ export function HostProfileManagerDialog({
     if (!selectedProfile || !host.isAvailable()) {
       return;
     }
-    if (!window.confirm(`Delete host profile "${selectedProfile.name}"?`)) {
+    if (!window.confirm(`${t("Delete host profile")}: "${selectedProfile.name}"?`)) {
       return;
     }
     try {
@@ -168,9 +169,9 @@ export function HostProfileManagerDialog({
       await loadProfiles();
       setSelectedId(null);
       setDraft({ ...emptyDraft });
-      toast.success("Profile deleted.");
+      toast.success(t("Profile deleted."));
     } catch (error) {
-      toast.error(`Failed deleting profile: ${error instanceof Error ? error.message : String(error)}`);
+      toast.error(`${t("Failed deleting profile")}: ${error instanceof Error ? error.message : String(error)}`);
     }
   }, [loadProfiles, selectedProfile]);
 
@@ -178,14 +179,14 @@ export function HostProfileManagerDialog({
     <Modal
       open={open}
       onClose={onClose}
-      title="Host Profiles"
+      title={t("Host Profiles")}
       footer={
         <>
           <Button variant="outline" onClick={() => void removeProfile()} disabled={!selectedProfile}>
-            Delete
+            {t("Delete")}
           </Button>
           <Button variant="primary" onClick={() => void saveProfile()} disabled={isSaving}>
-            {isSaving ? "Saving..." : selectedProfile ? "Update Profile" : "Create Profile"}
+            {isSaving ? t("Saving...") : selectedProfile ? t("Update Profile") : t("Create Profile")}
           </Button>
         </>
       }
@@ -193,12 +194,12 @@ export function HostProfileManagerDialog({
       <div className="grid gap-4 md:grid-cols-[220px,1fr]">
         <div className="grid gap-2 border-b border-border pb-3 md:border-b-0 md:border-r md:pb-0 md:pr-3">
           <Button variant="outline" onClick={startNewProfile} className="w-full">
-            New Profile
+            {t("New Profile")}
           </Button>
           <div className="max-h-72 overflow-y-auto">
             {profiles.length === 0 ? (
               <div className="rounded-md border border-border bg-base-900 px-3 py-2 text-xs text-text-muted">
-                No profiles yet.
+                {t("No profiles yet.")}
               </div>
             ) : (
               <div className="grid gap-1">
@@ -223,7 +224,7 @@ export function HostProfileManagerDialog({
 
         <div className="grid gap-3">
           <label htmlFor={`${formId}-name`} className="grid gap-1.5">
-            <span className="text-xs font-medium text-text-secondary">Name</span>
+            <span className="text-xs font-medium text-text-secondary">{t("Name")}</span>
             <Input
               id={`${formId}-name`}
               value={draft.name}
@@ -232,7 +233,7 @@ export function HostProfileManagerDialog({
           </label>
 
           <label htmlFor={`${formId}-description`} className="grid gap-1.5">
-            <span className="text-xs font-medium text-text-secondary">Description</span>
+            <span className="text-xs font-medium text-text-secondary">{t("Description")}</span>
             <Input
               id={`${formId}-description`}
               value={draft.description}
@@ -242,7 +243,7 @@ export function HostProfileManagerDialog({
 
           <div className="grid grid-cols-2 gap-3">
             <label htmlFor={`${formId}-defaultPort`} className="grid gap-1.5">
-              <span className="text-xs font-medium text-text-secondary">Default Port</span>
+              <span className="text-xs font-medium text-text-secondary">{t("Default Port")}</span>
               <Input
                 id={`${formId}-defaultPort`}
                 type="number"
@@ -253,7 +254,7 @@ export function HostProfileManagerDialog({
               />
             </label>
             <label htmlFor={`${formId}-defaultUsername`} className="grid gap-1.5">
-              <span className="text-xs font-medium text-text-secondary">Default Username</span>
+              <span className="text-xs font-medium text-text-secondary">{t("Default Username")}</span>
               <Input
                 id={`${formId}-defaultUsername`}
                 value={draft.defaultUsername}
@@ -263,7 +264,7 @@ export function HostProfileManagerDialog({
           </div>
 
           <label htmlFor={`${formId}-authMethod`} className="grid gap-1.5">
-            <span className="text-xs font-medium text-text-secondary">Authentication Method</span>
+            <span className="text-xs font-medium text-text-secondary">{t("Authentication Method")}</span>
             <Select
               id={`${formId}-authMethod`}
               value={draft.authMethod}
@@ -274,16 +275,16 @@ export function HostProfileManagerDialog({
                 })
               }
             >
-              <option value="default">Default (SSH config)</option>
-              <option value="password">Password</option>
-              <option value="keyfile">Key File</option>
-              <option value="agent">SSH Agent</option>
-              <option value="op-reference">1Password Reference</option>
+              <option value="default">{t("Default (SSH config)")}</option>
+              <option value="password">{t("Password")}</option>
+              <option value="keyfile">{t("Key File")}</option>
+              <option value="agent">{t("SSH Agent")}</option>
+              <option value="op-reference">{t("1Password Reference")}</option>
             </Select>
           </label>
 
           <label htmlFor={`${formId}-identityFile`} className="grid gap-1.5">
-            <span className="text-xs font-medium text-text-secondary">Identity File</span>
+            <span className="text-xs font-medium text-text-secondary">{t("Identity File")}</span>
             <Input
               id={`${formId}-identityFile`}
               value={draft.identityFile}
@@ -293,7 +294,7 @@ export function HostProfileManagerDialog({
           </label>
 
           <label htmlFor={`${formId}-proxyJump`} className="grid gap-1.5">
-            <span className="text-xs font-medium text-text-secondary">ProxyJump</span>
+            <span className="text-xs font-medium text-text-secondary">{t("ProxyJump")}</span>
             <Input
               id={`${formId}-proxyJump`}
               value={draft.proxyJump}
@@ -303,14 +304,14 @@ export function HostProfileManagerDialog({
           </label>
 
           <label htmlFor={`${formId}-keepAliveInterval`} className="grid gap-1.5">
-            <span className="text-xs font-medium text-text-secondary">Keep-Alive Interval</span>
+            <span className="text-xs font-medium text-text-secondary">{t("Keep-Alive Interval")}</span>
             <Input
               id={`${formId}-keepAliveInterval`}
               type="number"
               min={0}
               value={draft.keepAliveInterval}
               onChange={(event) => setDraft({ ...draft, keepAliveInterval: event.target.value })}
-              placeholder="Leave empty for default"
+              placeholder={t("Leave empty for default")}
             />
           </label>
         </div>

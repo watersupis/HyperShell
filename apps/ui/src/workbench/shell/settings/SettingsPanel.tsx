@@ -24,6 +24,7 @@ import { getInternalPluginSettingsPages } from "../../plugin-runtime/internalPlu
 import type { PluginUiHostServices } from "@hypershell/plugin-api";
 import { getShell } from "../../shared/shell";
 import { PluginIcon } from "../../plugin-runtime/PluginIcon";
+import { toast } from "sonner";
 
 const FONT_OPTIONS: { label: string; value: string }[] = [
   {
@@ -452,22 +453,20 @@ function TerminalSection() {
           </Select>
         </ControlSlot>
       </SettingRow>
-      <SettingRow label={t("Text log folder")} description={textLogDirectory || t("Default: application data/logs")}>
-        <Button variant="outline" size="sm" onClick={() => {
-          void (async () => {
-            const selected = await getShell().fsShowOpenDialog({ title: t("Choose text log folder"), directory: true });
-            if (selected) void updateTerminal({ textLogDirectory: selected });
-          })();
-        }}>{t("Choose folder")}</Button>
-      </SettingRow>
-      <SettingRow label={t("Recording folder")} description={recordingDirectory || t("Default: application data/recordings")}>
-        <Button variant="outline" size="sm" onClick={() => {
-          void (async () => {
-            const selected = await getShell().fsShowOpenDialog({ title: t("Choose recording folder"), directory: true });
-            if (selected) void updateTerminal({ recordingDirectory: selected });
-          })();
-        }}>{t("Choose folder")}</Button>
-      </SettingRow>
+      <div className="space-y-2 border-b border-border py-2">
+        <div className="flex items-center justify-between gap-3">
+          <label className="text-sm text-text-primary">{t("Text log folder")}</label>
+          <Button variant="outline" size="sm" className="shrink-0" onClick={() => void getShell().fsOpenTerminalDirectory({ kind: "logs", path: textLogDirectory }).catch((error: unknown) => toast.error(`${t("Unable to open folder")}: ${error instanceof Error ? error.message : String(error)}`))}>{t("Open folder")}</Button>
+        </div>
+        <Input aria-label={t("Text log folder")} className="w-full" value={textLogDirectory} placeholder={t("Default: application data/logs")} onChange={(event) => void updateTerminal({ textLogDirectory: event.target.value })} />
+      </div>
+      <div className="space-y-2 border-b border-border py-2">
+        <div className="flex items-center justify-between gap-3">
+          <label className="text-sm text-text-primary">{t("Recording folder")}</label>
+          <Button variant="outline" size="sm" className="shrink-0" onClick={() => void getShell().fsOpenTerminalDirectory({ kind: "recordings", path: recordingDirectory }).catch((error: unknown) => toast.error(`${t("Unable to open folder")}: ${error instanceof Error ? error.message : String(error)}`))}>{t("Open folder")}</Button>
+        </div>
+        <Input aria-label={t("Recording folder")} className="w-full" value={recordingDirectory} placeholder={t("Default: application data/recordings")} onChange={(event) => void updateTerminal({ recordingDirectory: event.target.value })} />
+      </div>
       <SectionLabel className="pt-4 pb-1">{t("Font")}</SectionLabel>
 
       <SettingRow label={t("Family")} controlId={`${fieldId}-fontFamily`}>
@@ -798,13 +797,15 @@ export function SettingsPanel({ enabledPluginIds, host }: SettingsPanelProps) {
   const [activeCategory, setActiveCategory] = useState<SettingsCategory>("general");
   const { t } = useI18n();
   const pluginSettingsPages = getInternalPluginSettingsPages(enabledPluginIds);
+  const appearanceIndex = CATEGORIES.findIndex((category) => category.id === "appearance");
   const categories = [
-    ...CATEGORIES,
+    ...CATEGORIES.slice(0, appearanceIndex + 1),
     ...pluginSettingsPages.map((page) => ({
       id: page.categoryId as SettingsCategory,
       label: page.title,
       icon: <PluginIcon pluginId={page.pluginId} />,
     })),
+    ...CATEGORIES.slice(appearanceIndex + 1),
   ];
   const activePluginPage = pluginSettingsPages.find((page) => page.categoryId === activeCategory);
   const ActivePluginPage = activePluginPage?.component;

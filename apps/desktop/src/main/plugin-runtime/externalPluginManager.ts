@@ -14,12 +14,14 @@ const REGISTRY_FILE = "registry.json";
 const registrySchema = z.record(z.object({
   installedAt: z.string().datetime(),
   grantedPermissions: z.array(z.string()).max(32),
+  enabled: z.boolean().default(true),
 }).strict());
 
 export type InstalledPlugin = {
   manifest: PluginManifest;
   installedAt: string;
   grantedPermissions: PluginPermission[];
+  enabled: boolean;
   runtimeAvailable: true;
 };
 
@@ -31,6 +33,25 @@ export type PluginRuntimePackage = {
 
 type Registry = Record<string, Omit<InstalledPlugin, "manifest" | "runtimeAvailable">>;
 type ArchiveFile = { path: string; data: Buffer };
+
+export async function renameWithRetry(
+  source: string,
+  destination: string,
+  renameOperation: typeof rename = rename,
+  wait: (milliseconds: number) => Promise<void> = (milliseconds) =>
+    new Promise((resolve) => setTimeout(resolve, milliseconds))
+): Promise<void> {
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      await renameOperation(source, destination);
+      return;
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (!(code === "EPERM" || code === "EACCES" || code === "EBUSY") || attempt >= 5) throw error;
+      await wait(50 * 2 ** attempt);
+    }
+  }
+}
 
 function isSafeArchivePath(value: string): boolean {
   return value.length > 0 && !value.includes("\\") && !value.startsWith("/") &&
@@ -232,20 +253,21 @@ export function createExternalPluginManager(rootDirectory: string) {
             await writeFile(targetPath, file.data, { flag: "wx", mode: 0o600 });
           }
           if (updateId) {
-            await rename(destinationDirectory, backupDirectory);
+            await renameWithRetry(destinationDirectory, backupDirectory);
             backedUp = true;
           }
-          await rename(stagingDirectory, destinationDirectory);
+          await renameWithRetry(stagingDirectory, destinationDirectory);
           moved = true;
           registry[manifest.id] = {
             installedAt: previous?.installedAt ?? new Date().toISOString(),
             grantedPermissions: previous?.grantedPermissions.filter((permission) => manifest.permissions.includes(permission)) ?? [],
+            enabled: previous?.enabled ?? true,
           };
           await writeRegistry(registry);
         } catch (error) {
           await rm(stagingDirectory, { recursive: true, force: true });
           if (moved) await rm(destinationDirectory, { recursive: true, force: true });
-          if (backedUp) await rename(backupDirectory, destinationDirectory);
+          if (backedUp) await renameWithRetry(backupDirectory, destinationDirectory);
           throw error;
         }
         if (backedUp) await rm(backupDirectory, { recursive: true, force: true }).catch(() => undefined);
@@ -258,6 +280,7 @@ export function createExternalPluginManager(rootDirectory: string) {
       const registry = await readRegistry();
       const record = registry[id];
       if (!record) throw new Error("Plugin is not installed");
+      if (!record.enabled) throw new Error("Plugin is disabled");
       const pluginDirectory = path.join(pluginsDirectory, id);
       const manifest = pluginManifestSchema.parse(JSON.parse(await readFile(path.join(pluginDirectory, "plugin.json"), "utf8")));
       const entryPath = path.resolve(pluginDirectory, ...manifest.entrypoint.split("/"));
@@ -284,6 +307,16 @@ export function createExternalPluginManager(rootDirectory: string) {
         const manifest = pluginManifestSchema.parse(JSON.parse(await readFile(path.join(pluginsDirectory, id, "plugin.json"), "utf8")));
         if (permissions.some((permission) => !manifest.permissions.includes(permission))) throw new Error("Cannot grant permissions the plugin did not request");
         registry[id] = { ...registry[id], grantedPermissions: [...new Set(permissions)] };
+        await writeRegistry(registry);
+      });
+    },
+
+    async setEnabled(id: string, enabled: boolean): Promise<void> {
+      if (!/^[a-z0-9]+(?:[.-][a-z0-9]+)*$/.test(id) || id.length > 80) throw new Error("Invalid plugin id");
+      await serializeRegistryMutation(async () => {
+        const registry = await readRegistry();
+        if (!registry[id]) throw new Error("Plugin is not installed");
+        registry[id] = { ...registry[id], enabled };
         await writeRegistry(registry);
       });
     },

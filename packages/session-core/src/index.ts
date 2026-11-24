@@ -6,6 +6,7 @@ export * from "./ssh";
 export * from "./transports/scpCommand";
 export { buildSshArgs, buildSshPtyCommand } from "./transports/sshCommand";
 export type { SshConnectionProfile, SshPtyCommand } from "./transports/sshCommand";
+export { sshDebugLogPath } from "./sshDebugLog";
 export * from "./transports/transportEvents";
 export { createNetworkMonitor, type NetworkMonitor, type NetworkMonitorOptions } from "./networkMonitor";
 export type { Ssh2ConnectionPool, Ssh2PoolTarget, PooledConnection, PoolStats, ResolvedAuth } from "./ssh2ConnectionPool";

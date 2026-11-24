@@ -36,6 +36,15 @@ function setup(overrides: Record<string, unknown> = {}) {
 }
 
 describe("createUpdateService (win32)", () => {
+  it("opens the HyperShell repository when no release URL is available", () => {
+    const openExternal = vi.fn();
+    const { service } = setup({ openExternal });
+
+    service.openRelease();
+
+    expect(openExternal).toHaveBeenCalledWith("https://github.com/watersupis/HyperShell");
+  });
+
   it("configures the updater for notify-first behaviour on check", async () => {
     const { service, updater } = setup();
     await service.check();

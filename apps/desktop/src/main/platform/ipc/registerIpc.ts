@@ -10,6 +10,9 @@ import {
   DEFAULT_RECONNECT_MAX_ATTEMPTS
 } from "@hypershell/shared";
 import type { HostStatsResponse } from "@hypershell/shared";
+import { hostConnectionInfoRequestSchema, hostConnectionInfoSchema } from "@hypershell/shared";
+import { sshDebugLogPath } from "@hypershell/session-core";
+import { HOST_INFO_COMMAND, parseSshConnectionInfo, waitForSshNegotiationLog } from "./hostConnectionInfo";
 import type { PluginIpcMain } from "@hypershell/plugin-api";
 import type {
   CloseSessionRequest,
@@ -90,6 +93,7 @@ import type {
 } from "@hypershell/session-core";
 import type { IpcMainInvokeEvent } from "electron";
 import { app, BrowserWindow, net } from "electron";
+import { readFileSync, unlinkSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { SecureStorageUnavailableError } from "../security/secureStorage";
@@ -109,6 +113,7 @@ const registeredChannels = [
   ipcChannels.settings.update,
   ipcChannels.session.setSignals,
   ipcChannels.session.hostStats,
+  ipcChannels.hosts.getConnectionInfo,
   ipcChannels.session.saveState,
   ipcChannels.session.loadSavedState,
   ipcChannels.session.clearSavedState,
@@ -134,6 +139,7 @@ const registeredChannels = [
   ipcChannels.plugins.install,
   ipcChannels.plugins.installSelected,
   ipcChannels.plugins.cancelInstall,
+  ipcChannels.plugins.setEnabled,
   ipcChannels.plugins.setPermissions,
   ipcChannels.plugins.uninstall,
   ipcChannels.internalPlugins.list,
@@ -447,6 +453,48 @@ async function hostStatsHandler(
   }
 }
 
+function collectHostConnectionInfo(
+  manager: SessionManager,
+  hostId: string,
+  sessionId: string,
+  db: SqliteDatabase | null,
+): void {
+  if (!db) return;
+  setTimeout(() => {
+    const input = manager.getSessionInput(sessionId);
+    if (!input || input.transport !== "ssh") return;
+    const host = getOrCreateHostsRepo().get(hostId);
+    if (!host) return;
+    const debugPath = sshDebugLogPath(sessionId);
+    let commandDebug = "";
+    void manager.execCommand(sessionId, HOST_INFO_COMMAND, {
+      timeoutMs: 12_000,
+      onStderr: (data) => { commandDebug += data; },
+    }).catch(() => "").then(async (rawSystem) => {
+      const debug = commandDebug || await waitForSshNegotiationLog(() => readFileSync(debugPath, "utf8"));
+      const info = parseSshConnectionInfo(rawSystem, debug);
+      const previousRow = db.prepare("SELECT value FROM app_settings WHERE key = ?")
+        .get(`host.connection-info:${hostId}`) as { value: string } | undefined;
+      if (previousRow) {
+        try {
+          const previous = hostConnectionInfoSchema.parse(JSON.parse(previousRow.value));
+          info.keyExchange ??= previous.keyExchange;
+          info.hostKey ??= previous.hostKey;
+          info.cipherClientToServer ??= previous.cipherClientToServer;
+          info.macClientToServer ??= previous.macClientToServer;
+          info.cipherServerToClient ??= previous.cipherServerToClient;
+          info.macServerToClient ??= previous.macServerToClient;
+        } catch { /* Ignore stale or invalid cached connection data. */ }
+      }
+      if (!Object.entries(info).some(([key, value]) => key !== "collectedAt" && value !== null)) return;
+      db.prepare(`
+        INSERT INTO app_settings (key, value) VALUES (?, ?)
+        ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = CURRENT_TIMESTAMP
+      `).run(`host.connection-info:${hostId}`, JSON.stringify(info));
+    }).catch((error) => console.warn("[hypershell] Failed to save SSH host information", error));
+  }, 8_000);
+}
+
 export function getRegisteredChannels(): readonly string[] {
   return registeredChannels;
 }
@@ -512,7 +560,19 @@ export function registerIpc(
     if ("type" in event && "sessionId" in event) {
       const sessionId = String(event.sessionId);
 
+      if (event.type === "status" && event.state === "connected") {
+        const input = manager.getSessionInput(sessionId);
+        if (input?.transport === "ssh") {
+          const repo = getOrCreateHostsRepo();
+          const host = repo.get(input.profileId) ?? repo.list().find((item) =>
+            item.hostname === input.sshOptions?.hostname && item.port === (input.sshOptions?.port ?? 22)
+          );
+          if (host) collectHostConnectionInfo(manager, host.id, sessionId, getDb());
+        }
+      }
+
       if (event.type === "exit") {
+        try { unlinkSync(sshDebugLogPath(sessionId)); } catch { /* No debug file was created for this session. */ }
         // Wait one tick to let SessionManager finalize reconnect/disconnect
         // state. A session that is only reconnecting still belongs to its
         // renderer and must stay reapable.
@@ -590,6 +650,17 @@ export function registerIpc(
   ipcMain.handle(ipcChannels.session.hostStats, (event, request) =>
     hostStatsHandler(event, request, manager)
   );
+  ipcMain.handle(ipcChannels.hosts.getConnectionInfo, (_event, request) => {
+    const { hostId } = hostConnectionInfoRequestSchema.parse(request);
+    const row = getDb()?.prepare("SELECT value FROM app_settings WHERE key = ?")
+      .get(`host.connection-info:${hostId}`) as { value: string } | undefined;
+    if (!row) return null;
+    try {
+      return hostConnectionInfoSchema.parse(JSON.parse(row.value));
+    } catch {
+      return null;
+    }
+  });
 
   registerSettingsIpc(ipcMain, () => getDb());
   const enabledInternalPlugins = new Set([

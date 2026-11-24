@@ -152,6 +152,9 @@ export interface PluginTabRequest {
 export interface PluginHostAction {
   id: string;
   label: string;
+  /** SVG path supplied by the contributing plugin. */
+  icon?: string;
+  group?: "connection" | "plugin";
   disabled?: boolean;
   showAsHostQuickAction?: boolean;
   resolveLabel?: (host: PluginHostContext) => Promise<string>;
@@ -166,6 +169,9 @@ export interface PluginSidebarAction {
 
 export interface PluginHostActionContext {
   isAvailable(): boolean;
+  settings: Pick<PluginUiHostServices["settings"], "getPlugin">;
+  getWorkspaceTabs(): PluginTabRequest[];
+  activateTab(sessionId: string): void;
   challenges: PluginUiHostServices["challenges"];
   sftp: Pick<PluginUiHostServices["sftp"], "connect">;
   security: PluginUiHostServices["security"];
@@ -419,6 +425,8 @@ export interface PluginWorkspaceToolbarButtonProps {
 }
 
 export interface PluginTerminalToolbarProps {
+  getWorkspaceTabs(): PluginTabRequest[];
+  activateTab(sessionId: string): void;
   session: {
     sessionId: string;
     transport: string;

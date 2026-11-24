@@ -52,6 +52,9 @@ export interface TabBarProps {
   onMoveToPane: (sessionId: string, paneId: string) => void;
   launcherContent?: ReactNode;
   rightContent?: ReactNode;
+  pluginIconPaths?: Readonly<Record<string, string | undefined>>;
+  hostColors?: Readonly<Record<string, string | null | undefined>>;
+  onSetHostColor?: (hostId: string, color: string | null) => void;
 }
 
 function TabTooltip({
@@ -116,6 +119,7 @@ function SortableTab({
   onActivate,
   onClose,
   titleColor,
+  pluginIconPath,
   onOpenTabMenu,
   hoveredTab,
   onMouseEnter,
@@ -129,6 +133,7 @@ function SortableTab({
   onActivate: () => void;
   onClose: () => void;
   titleColor: TabTitleColorId | null;
+  pluginIconPath?: string;
   onOpenTabMenu: (x: number, y: number) => void;
   hoveredTab: string | null;
   onMouseEnter: () => void;
@@ -201,6 +206,7 @@ function SortableTab({
           sessionState={sessionState}
           isActive={isActive}
           color={titleColorCss}
+          pluginIconPath={pluginIconPath}
         />
         <span
           className="min-w-0 flex-1 overflow-hidden whitespace-nowrap pr-3 [mask-image:linear-gradient(to_right,black_calc(100%-14px),transparent)]"
@@ -298,6 +304,9 @@ export function TabBar({
   onMoveToPane,
   launcherContent,
   rightContent,
+  pluginIconPaths = {},
+  hostColors = {},
+  onSetHostColor,
 }: TabBarProps) {
   const { t } = useI18n();
   const sessionStates = useStore(sessionStateStore, (s) => s.sessions);
@@ -312,6 +321,7 @@ export function TabBar({
     x: number;
     y: number;
     title: string;
+    hostId?: string;
   } | null>(null);
   const [tabMenu, setTabMenu] = useState<{
     x: number;
@@ -358,7 +368,9 @@ export function TabBar({
     [currentPaneId, tabs]
   );
   const selectedColor = colorMenu
-    ? resolveTabTitleColor(colorMenu.title, tabTitleColors)
+    ? colorMenu.hostId
+      ? TAB_TITLE_COLOR_OPTIONS.find((option) => option.id === hostColors[colorMenu.hostId ?? ""])?.id ?? null
+      : resolveTabTitleColor(colorMenu.title, tabTitleColors)
     : null;
   const colorMenuActions = useMemo<ContextMenuAction[]>(
     () =>
@@ -367,7 +379,8 @@ export function TabBar({
             {
               label: t("Default"),
               action: () => {
-                void updateTabTitleColor(colorMenu.title, null);
+                if (colorMenu.hostId) onSetHostColor?.(colorMenu.hostId, null);
+                else void updateTabTitleColor(colorMenu.title, null);
               },
               shortcut: selectedColor === null ? t("Current") : undefined,
             },
@@ -375,7 +388,8 @@ export function TabBar({
             ...TAB_TITLE_COLOR_OPTIONS.map((option) => ({
               label: t(option.label),
               action: () => {
-                void updateTabTitleColor(colorMenu.title, option.id);
+                if (colorMenu.hostId) onSetHostColor?.(colorMenu.hostId, option.id);
+                else void updateTabTitleColor(colorMenu.title, option.id);
               },
               shortcut: selectedColor === option.id ? t("Current") : undefined,
               icon: (
@@ -388,7 +402,7 @@ export function TabBar({
             })),
           ]
         : [],
-    [colorMenu, selectedColor, t, updateTabTitleColor]
+    [colorMenu, hostColors, onSetHostColor, selectedColor, t, updateTabTitleColor]
   );
   const tabMenuActions = useMemo<ContextMenuAction[]>(() => {
     if (!tabMenu) return [];
@@ -411,7 +425,12 @@ export function TabBar({
       { label: "color-separator", action: () => {}, separator: true },
       {
         label: t("Change Tab Color"),
-        action: () => setColorMenu({ x: tabMenu.x, y: tabMenu.y, title: tabMenu.title }),
+        action: () => setColorMenu({
+          x: tabMenu.x,
+          y: tabMenu.y,
+          title: tabMenu.title,
+          hostId: tabs.find((tab) => tab.sessionId === tabMenu.sessionId)?.hostId,
+        }),
       },
     ];
   }, [currentPaneId, onClose, onCloseOthers, onCloseToRight, onMoveToPane, onSplit, panes, t, tabMenu, tabs]);
@@ -452,7 +471,7 @@ export function TabBar({
           <div
             ref={scrollRef}
             data-testid="tab-scroll-container"
-            className="flex h-full min-w-0 flex-1 items-end overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+            className="flex h-full w-fit min-w-0 max-w-full flex-none items-end overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
             onScroll={syncOverflow}
             onWheel={(e) => {
               if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
@@ -466,7 +485,10 @@ export function TabBar({
               const label = resolveTabTitle(
                 showActiveProcess ? tab : { ...tab, processTitle: undefined }
               );
-              const titleColor = resolveTabTitleColor(label, tabTitleColors);
+              const hostColor = tab.hostId ? hostColors[tab.hostId] : null;
+              const titleColor = tab.hostId
+                ? TAB_TITLE_COLOR_OPTIONS.find((option) => option.id === hostColor)?.id ?? null
+                : resolveTabTitleColor(label, tabTitleColors);
               return (
                 <SortableTab
                   key={tab.tabKey ?? tab.sessionId}
@@ -478,6 +500,7 @@ export function TabBar({
                   onActivate={() => onActivate(tab.sessionId)}
                   onClose={() => onClose(tab.sessionId)}
                   titleColor={titleColor}
+                  pluginIconPath={tab.pluginId ? pluginIconPaths[tab.pluginId] : undefined}
                   onOpenTabMenu={(x, y) => {
                     onActivate(tab.sessionId);
                     setTabMenu({ x, y, sessionId: tab.sessionId, title: label });
@@ -494,6 +517,7 @@ export function TabBar({
           <ScrollChevron direction="right" label={t("Scroll tabs right")} onClick={() => scrollByPage(1)} />
         )}
         {launcherContent}
+        <div className="min-w-0 flex-1" aria-hidden="true" />
         {rightContent}
       </div>
       {colorMenu && (

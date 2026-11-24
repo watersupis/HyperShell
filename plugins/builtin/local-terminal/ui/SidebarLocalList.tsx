@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import {
   DndContext,
   closestCenter,
@@ -16,6 +16,7 @@ import {
 } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import type { LocalProfileRecord } from "@hypershell/shared";
+import type { PluginContextMenuAction, PluginUiHostServices } from "@hypershell/plugin-api";
 import { LocalProfileIcon } from "./LocalProfileIcon";
 
 export interface SidebarLocalListProps {
@@ -28,22 +29,28 @@ export interface SidebarLocalListProps {
   onToggleHidden: (profile: LocalProfileRecord, hidden: boolean) => void;
   onNew: () => void;
   onEdit: (profile: LocalProfileRecord) => void;
+  onDelete: (profile: LocalProfileRecord) => void;
+  ContextMenuComponent: PluginUiHostServices["ui"]["ContextMenu"];
+  ConfirmDialogComponent: PluginUiHostServices["ui"]["ConfirmDialog"];
+  translate: (key: string) => string;
 }
 
 function SortableLocalItem({
   profile,
   showHidden,
+  selected,
   onConnect,
-  onToggleHidden,
-  onEdit,
+  onSelect,
+  onContextMenu,
 }: {
   profile: LocalProfileRecord;
   showHidden: boolean;
+  selected: boolean;
   onConnect: (profile: LocalProfileRecord) => void;
-  onToggleHidden: (profile: LocalProfileRecord, hidden: boolean) => void;
-  onEdit: (profile: LocalProfileRecord) => void;
+  onSelect: (profile: LocalProfileRecord) => void;
+  onContextMenu: (event: React.MouseEvent, profile: LocalProfileRecord) => void;
 }) {
-  const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
+  const { attributes, listeners, setNodeRef, setActivatorNodeRef, transform, transition, isDragging } = useSortable({
     id: profile.id,
   });
 
@@ -82,86 +89,26 @@ function SortableLocalItem({
       ref={setNodeRef}
       style={style}
       className="group relative flex items-center gap-1 px-1 py-0.5"
+      onContextMenu={(event) => onContextMenu(event, profile)}
     >
-      {profile.isAvailable ? (
-        <button
-          type="button"
-          onDoubleClick={() => onConnect(profile)}
-          className="relative flex min-w-0 flex-1 items-center gap-2.5 rounded-md border-l-2 border-transparent px-2 py-1.5 text-left text-sm transition-all duration-150 hover:border-accent/50 hover:bg-base-700/60"
-          title={`${profile.executable} — double-click to open`}
-        >
-          {rowContent}
-        </button>
-      ) : (
-        <button
-          type="button"
-          disabled
-          aria-disabled="true"
-          className="relative flex min-w-0 flex-1 items-center gap-2.5 rounded-md border-l-2 border-transparent px-2 py-1.5 text-left text-sm opacity-50 cursor-not-allowed"
-          title={`${profile.executable} — unavailable`}
-        >
-          {rowContent}
-        </button>
-      )}
-      {/* Dedicated drag handle: dnd-kit's attributes/listeners include their own
-          role="button" and tabIndex, so spreading them onto the row's wrapper
-          (which already contains the real connect <button>) produced a nested
-          interactive element — an accessibility violation and a duplicate
-          accessible name. A separate handle avoids both, and sidesteps having
-          drag listeners on the disabled variant of the connect button (native
-          disabled buttons don't reliably fire pointer events). Placed on the
-          right so the row's content aligns with the host list's left edge. */}
       <button
         type="button"
+        ref={setActivatorNodeRef}
         {...attributes}
         {...listeners}
-        className="shrink-0 cursor-grab touch-none rounded p-1 text-text-muted/40 opacity-0 transition-opacity duration-150 group-hover:opacity-100 hover:text-text-secondary focus-visible:opacity-100 active:cursor-grabbing"
-        title="Drag to reorder"
+        onClick={() => onSelect(profile)}
+        onDoubleClick={() => profile.isAvailable && onConnect(profile)}
+        aria-pressed={selected}
+        aria-label={profile.name}
+        className={`relative flex min-w-0 flex-1 touch-none cursor-grab items-center gap-2.5 rounded-md border-l-2 px-2 py-1.5 text-left text-sm transition-all duration-150 active:cursor-grabbing ${
+          selected
+            ? "border-accent bg-accent/10"
+            : "border-transparent hover:border-accent/50 hover:bg-base-700/60"
+        } ${profile.isAvailable ? "" : "opacity-50"} ${isDragging ? "z-10 shadow-raised" : ""}`}
+        title={profile.isAvailable ? profile.executable : `${profile.executable} — unavailable`}
       >
-        <svg width="10" height="10" viewBox="0 0 16 16" fill="currentColor">
-          <circle cx="5" cy="3" r="1.3" />
-          <circle cx="11" cy="3" r="1.3" />
-          <circle cx="5" cy="8" r="1.3" />
-          <circle cx="11" cy="8" r="1.3" />
-          <circle cx="5" cy="13" r="1.3" />
-          <circle cx="11" cy="13" r="1.3" />
-        </svg>
+        {rowContent}
       </button>
-      <button
-        type="button"
-        onClick={() => onEdit(profile)}
-        className="shrink-0 rounded p-1 text-text-muted/40 opacity-0 transition-opacity duration-150 group-hover:opacity-100 hover:text-text-secondary focus-visible:opacity-100"
-        title={`Edit ${profile.name}`}
-        aria-label="Edit local profile"
-      >
-        <svg width="12" height="12" viewBox="0 0 16 16" fill="none">
-          <path
-            d="M11.5 2.5L13.5 4.5L5 13H3V11L11.5 2.5Z"
-            stroke="currentColor"
-            strokeWidth="1.3"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          />
-        </svg>
-      </button>
-      {showHidden && profile.isHidden && (
-        <button
-          type="button"
-          onClick={() => onToggleHidden(profile, false)}
-          className="shrink-0 rounded p-1 text-text-muted transition-colors duration-150 hover:bg-base-700/60 hover:text-accent/80"
-          title={`Unhide ${profile.name}`}
-        >
-          <svg width="12" height="12" viewBox="0 0 16 16" fill="none">
-            <path
-              d="M2 8s2.5-4.5 6-4.5 6 4.5 6 4.5-2.5 4.5-6 4.5S2 8 2 8Z"
-              stroke="currentColor"
-              strokeWidth="1.3"
-              strokeLinejoin="round"
-            />
-            <circle cx="8" cy="8" r="1.6" fill="currentColor" />
-          </svg>
-        </button>
-      )}
     </div>
   );
 }
@@ -176,7 +123,18 @@ export function SidebarLocalList({
   onToggleHidden,
   onNew,
   onEdit,
+  onDelete,
+  ContextMenuComponent,
+  ConfirmDialogComponent,
+  translate: t,
 }: SidebarLocalListProps) {
+  const [selectedProfileId, setSelectedProfileId] = useState<string | null>(null);
+  const [contextMenu, setContextMenu] = useState<{
+    x: number;
+    y: number;
+    profile: LocalProfileRecord;
+  } | null>(null);
+  const [pendingDelete, setPendingDelete] = useState<LocalProfileRecord | null>(null);
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 5 } }),
     useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates })
@@ -204,6 +162,38 @@ export function SidebarLocalList({
     onReorder(reordered.map((p, i) => ({ id: p.id, sortOrder: i })));
   }
 
+  const contextActions = (profile: LocalProfileRecord): PluginContextMenuAction[] => [
+    {
+      label: t("Connect"),
+      disabled: !profile.isAvailable,
+      action: () => onConnect(profile),
+      icon: (
+        <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+          <path d="M5 3l8 5-8 5V3Z" fill="currentColor" />
+        </svg>
+      ),
+    },
+    { label: "", action: () => {}, separator: true },
+    {
+      label: t("Edit local profile"),
+      action: () => onEdit(profile),
+      icon: (
+        <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+          <path d="M11.5 2.5 13.5 4.5 5 13H3v-2l8.5-8.5Z" stroke="currentColor" strokeWidth="1.3" strokeLinejoin="round" />
+        </svg>
+      ),
+    },
+    {
+      label: t(profile.isHidden ? "Show local profile" : "Hide local profile"),
+      action: () => onToggleHidden(profile, !profile.isHidden),
+    },
+    {
+      label: t("Delete"),
+      action: () => setPendingDelete(profile),
+      danger: true,
+    },
+  ];
+
   return (
     <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={handleDragEnd}>
       <div className="flex items-center gap-1 px-1 pb-1 shrink-0">
@@ -211,17 +201,17 @@ export function SidebarLocalList({
           type="button"
           onClick={onNew}
           className="h-7 rounded-md border border-border bg-base-750/70 px-2 text-[11px] text-text-secondary hover:border-accent/35 hover:text-text-primary transition-colors"
-          title="New local profile"
+          title={t("New local profile")}
         >
-          New
+          {t("New")}
         </button>
         <button
           type="button"
           onClick={onRescan}
           className="h-7 rounded-md border border-border bg-base-750/70 px-2 text-[11px] text-text-secondary hover:border-accent/35 hover:text-text-primary transition-colors"
-          title="Rescan for local shells"
+          title={t("Rescan for local shells")}
         >
-          Rescan
+          {t("Rescan")}
         </button>
         <button
           type="button"
@@ -232,9 +222,9 @@ export function SidebarLocalList({
               ? "border-accent/45 bg-accent/15 text-text-primary"
               : "border-border bg-base-750/70 text-text-secondary hover:border-accent/35 hover:text-text-primary"
           }`}
-          title={showHidden ? "Hide hidden profiles" : "Show hidden profiles"}
+          title={t(showHidden ? "Hide hidden profiles" : "Show hidden profiles")}
         >
-          {showHidden ? "Hide hidden" : "Show hidden"}
+          {t(showHidden ? "Hide hidden" : "Show hidden")}
         </button>
       </div>
 
@@ -245,9 +235,14 @@ export function SidebarLocalList({
               key={profile.id}
               profile={profile}
               showHidden={showHidden}
+              selected={selectedProfileId === profile.id}
               onConnect={onConnect}
-              onToggleHidden={onToggleHidden}
-              onEdit={onEdit}
+              onSelect={(item) => setSelectedProfileId(item.id)}
+              onContextMenu={(event, item) => {
+                event.preventDefault();
+                setSelectedProfileId(item.id);
+                setContextMenu({ x: event.clientX, y: event.clientY, profile: item });
+              }}
             />
           ))}
         </SortableContext>
@@ -258,6 +253,28 @@ export function SidebarLocalList({
           </div>
         )}
       </div>
+      {contextMenu && (
+        <ContextMenuComponent
+          x={contextMenu.x}
+          y={contextMenu.y}
+          actions={contextActions(contextMenu.profile)}
+          onClose={() => setContextMenu(null)}
+        />
+      )}
+      <ConfirmDialogComponent
+        open={pendingDelete !== null}
+        title={t("Delete local profile")}
+        message={pendingDelete ? t("Delete local profile {name}?").replace("{name}", pendingDelete.name) : ""}
+        description={pendingDelete?.source === "detected" ? t("Detected shells are removed from this list and can be restored by rescanning.") : undefined}
+        confirmLabel={t("Delete")}
+        cancelLabel={t("Cancel")}
+        variant="danger"
+        onConfirm={() => {
+          if (pendingDelete) onDelete(pendingDelete);
+          setPendingDelete(null);
+        }}
+        onCancel={() => setPendingDelete(null)}
+      />
     </DndContext>
   );
 }

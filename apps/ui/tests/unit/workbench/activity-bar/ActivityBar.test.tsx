@@ -22,7 +22,7 @@ describe("ActivityBar", () => {
       manifest: {
         id: "com.hypershell.host-monitor",
         name: "Host Monitor",
-        ui: { placement: "workspace.secondarySidebar", slots: ["sidebar.navigation", "workspace.tab", "workspace.secondarySidebar"] },
+        ui: { placement: "workspace.secondarySidebar", slots: ["sidebar.navigation", "workspace.tab", "workspace.secondarySidebar"], icon: "M2 12h3l2-8 4 16 2-8h5" },
       },
     }]);
 
@@ -43,6 +43,7 @@ describe("ActivityBar", () => {
     const pluginManagerButton = screen.getByRole("button", { name: "Plugin Manager" });
     const workspacesButton = screen.getByRole("button", { name: "Workspaces" });
     const hostMonitorButton = await screen.findByRole("button", { name: "Host Monitor" });
+    expect(hostMonitorButton.querySelector("svg path")?.getAttribute("d")).toBe("M2 12h3l2-8 4 16 2-8h5");
     const quickConnectButton = screen.getByRole("button", { name: "Quick Connect (Ctrl+K)" });
     const settingsButton = screen.getByRole("button", { name: "Settings" });
     expect(hostsButton.getAttribute("aria-expanded")).toBe("true");

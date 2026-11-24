@@ -3,11 +3,13 @@ import { toast } from "sonner";
 import type { PluginTerminalToolbarProps } from "@hypershell/plugin-api";
 import { usePluginI18n } from "@hypershell/plugin-sdk";
 import { connectSftpWithChallenges } from "./connectSftp";
+import { activateExistingSftpTab, connectSftpOncePerHost } from "./openSftpTab";
 
-export function SftpTerminalToolbar({ session, host, openTab }: PluginTerminalToolbarProps) {
+export function SftpTerminalToolbar({ session, host, openTab, getWorkspaceTabs, activateTab }: PluginTerminalToolbarProps) {
   const { t } = usePluginI18n(host);
   const [busy, setBusy] = useState(false);
   if (session.transport !== "ssh" || !session.hostId) return null;
+  const hostId = session.hostId;
 
   const openSftp = async () => {
     if (!session.workingDirectory) {
@@ -17,6 +19,9 @@ export function SftpTerminalToolbar({ session, host, openTab }: PluginTerminalTo
 
     setBusy(true);
     try {
+      const allowMultiple = host.settings.getPlugin("sftp").allowMultipleBrowsersPerHost === true;
+      const keepAliveSeconds = Number(host.settings.getPlugin("sftp").keepAliveSeconds ?? 30);
+      if (activateExistingSftpTab(getWorkspaceTabs(), hostId, allowMultiple, activateTab)) return;
       const record = (await host.hostManagement.hosts.list()).find((item) => item.id === session.hostId);
       if (!record) throw new Error(t("No saved SSH host matches this terminal"));
       const connectionHost = {
@@ -27,7 +32,11 @@ export function SftpTerminalToolbar({ session, host, openTab }: PluginTerminalTo
         username: record.username ?? "",
         ...(record.hostProfileId ? { hostProfileId: record.hostProfileId } : {}),
       };
-      const sftpSessionId = await connectSftpWithChallenges(connectionHost, host);
+      const sftpSessionId = await connectSftpOncePerHost(
+        record.id,
+        allowMultiple,
+        () => connectSftpWithChallenges(connectionHost, host, keepAliveSeconds),
+      );
       if (!sftpSessionId) return;
       openTab({
         sessionId: `sftp-tab-${sftpSessionId}`,

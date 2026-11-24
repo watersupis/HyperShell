@@ -31,7 +31,14 @@ export interface PluginMainMethodRegistry {
 export type PluginUiSlot = "workspace.toolbar" | "sidebar.navigation" | "terminal.toolbar" | PluginUiPlacement | "workspace.header";
 export interface PluginCommand { id: string; title: string; keywords?: string[]; slot?: "workspace.toolbar"; execute(): Promise<void> }
 export interface PluginView { id: string; title: string; entrypoint: string; slot?: PluginUiPlacement | "workspace.header" }
-export interface PluginRegistrationApi { registerCommand(command: PluginCommand): Disposable; registerView(view: PluginView): Disposable }
+export type PluginSidebarHeaderControl =
+  | { type: "select"; id: string; label: string; value: string; options: Array<{ value: string; label: string }> }
+  | { type: "icon-button"; id: string; label: string; icon: "pause" | "play"; pressed?: boolean };
+export interface PluginRegistrationApi {
+  registerCommand(command: PluginCommand): Disposable;
+  registerView(view: PluginView): Disposable;
+  registerSecondarySidebarHeader(contribution: { controls: PluginSidebarHeaderControl[]; onAction(id: string, value?: string): void }): Disposable;
+}
 export interface PluginHostApi {
   hosts: { list(): Promise<Array<{ id: string; name: string; platform?: string }>> };
   storage: {
@@ -50,7 +57,7 @@ export interface PluginHostApi {
   };
   monitoring: { latest(hostIds?: string[]): Promise<Array<{ hostId: string; hostName: string; online: boolean; latencyMs: number | null; checkedAt: string }>> };
   systems: {
-    inspect(sessionId: string, operation: "processes" | "ports" | "docker" | "images" | "volumes" | "networks" | "compose" | "metrics" | "disk-details" | "terminate-process" | "start-container" | "stop-container", target?: string): Promise<string>;
+    inspect(sessionId: string, operation: "processes" | "ports" | "docker" | "images" | "volumes" | "networks" | "compose" | "metrics" | "disk-details" | "terminate-process" | "renice-process" | "start-container" | "stop-container", target?: string): Promise<string>;
   };
 }
 export interface PluginContext {
@@ -89,7 +96,7 @@ export function createPermissionGuardedHostApi(context: PluginContext, host: Plu
     systems: {
       inspect: async (sessionId, operation, target) => {
         const permission = operation === "metrics" || operation === "disk-details" ? "monitoring.read"
-          : operation === "terminate-process" ? "processes.terminate"
+          : operation === "terminate-process" || operation === "renice-process" ? "processes.terminate"
             : operation === "start-container" || operation === "stop-container" ? "docker.manage"
               : "processes.read";
         requirePermission(permission);

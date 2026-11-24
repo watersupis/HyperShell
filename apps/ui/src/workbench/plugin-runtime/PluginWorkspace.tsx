@@ -23,7 +23,7 @@ export function PluginWorkspace({ pluginId, hostId, surface = pluginUiSlots.work
       void getShell().pluginsList().then((plugins) => {
         if (cancelled) return;
         const current = plugins.find((item) => item.manifest.id === pluginId) ?? null;
-        if (!current) {
+        if (!current || !current.enabled) {
           setError(t("Plugin is not installed"));
           onClose();
           return;

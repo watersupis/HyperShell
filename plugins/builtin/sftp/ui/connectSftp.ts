@@ -8,7 +8,8 @@ type SftpConnectionServices = {
 
 export async function connectSftpWithChallenges(
   host: PluginHostContext,
-  services: SftpConnectionServices
+  services: SftpConnectionServices,
+  keepAliveSeconds = 30
 ): Promise<string | null> {
   let prompting = false;
   let promptUsername = host.username.trim();
@@ -33,7 +34,7 @@ export async function connectSftpWithChallenges(
 
     let response;
     try {
-      response = await services.sftp.connect({ hostId: host.id, ...credentials });
+      response = await services.sftp.connect({ hostId: host.id, keepAliveSeconds, ...credentials });
     } catch (error) {
       promptError = error instanceof Error ? error.message : String(error);
       prompting = true;

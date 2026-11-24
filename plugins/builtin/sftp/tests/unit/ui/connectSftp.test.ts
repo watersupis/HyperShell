@@ -31,7 +31,7 @@ describe("connectSftpWithChallenges", () => {
   it("returns the session id when the initial connection succeeds", async () => {
     const services = makeServices();
     await expect(connectSftpWithChallenges(host, services)).resolves.toBe("sftp-1");
-    expect(services.sftp.connect).toHaveBeenCalledWith({ hostId: "host-1" });
+    expect(services.sftp.connect).toHaveBeenCalledWith({ hostId: "host-1", keepAliveSeconds: 30 });
     expect(services.challenges.credentials).not.toHaveBeenCalled();
   });
 
@@ -44,7 +44,7 @@ describe("connectSftpWithChallenges", () => {
 
     await expect(connectSftpWithChallenges(host, services)).resolves.toBe("sftp-2");
     expect(credentials).toHaveBeenCalledWith({ host, username: "saved-user", error: "Authentication failed" });
-    expect(connect).toHaveBeenLastCalledWith({ hostId: "host-1", username: "root", password: "secret" });
+    expect(connect).toHaveBeenLastCalledWith({ hostId: "host-1", keepAliveSeconds: 30, username: "root", password: "secret" });
   });
 
   it("rejects an empty username and asks again without another connection attempt", async () => {
@@ -81,7 +81,7 @@ describe("connectSftpWithChallenges", () => {
       username: "root",
       error: "Bad password",
     });
-    expect(connect).toHaveBeenLastCalledWith({ hostId: "host-1", username: "root", password: "right" });
+    expect(connect).toHaveBeenLastCalledWith({ hostId: "host-1", keepAliveSeconds: 30, username: "root", password: "right" });
   });
 
   it("returns null when the credential challenge is cancelled", async () => {

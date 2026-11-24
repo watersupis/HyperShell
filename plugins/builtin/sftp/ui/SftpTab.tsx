@@ -92,7 +92,12 @@ function SftpTabContent({ sftpSessionId, hostId, initialRemotePath, isActive, on
   const PaneResizeHandle = host.ui.PaneResizeHandle;
   const { t } = useSftpI18n();
   const chunkConcurrency = useSftpSetting<1 | 2 | 4>("sftpChunkConcurrency");
-  const store = useMemo(() => getSftpStore(sftpSessionId, initialRemotePath), [initialRemotePath, sftpSessionId]);
+  const store = useMemo(() => {
+    const settings = host.settings.getPlugin("sftp");
+    const remote = typeof settings.initialRemotePath === "string" ? settings.initialRemotePath.trim() : "";
+    const local = typeof settings.initialLocalPath === "string" ? settings.initialLocalPath.trim() : "";
+    return getSftpStore(sftpSessionId, initialRemotePath || remote || "/", local);
+  }, [host, initialRemotePath, sftpSessionId]);
   const propertiesRequestIdRef = useRef(0);
   const pendingTransferBatchesRef = useRef(new Map<string, PendingTransferBatch>());
   const rootRef = useRef<HTMLDivElement>(null);

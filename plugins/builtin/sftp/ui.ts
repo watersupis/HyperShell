@@ -1,6 +1,7 @@
 import { startTransferEventCoordinator } from "./ui/transferEventCoordinator";
 import type { PluginUiContribution } from "@hypershell/plugin-api";
 import { connectSftpWithChallenges } from "./ui/connectSftp";
+import { activateExistingSftpTab, connectSftpOncePerHost } from "./ui/openSftpTab";
 
 export const sftpUiContribution: PluginUiContribution = {
   id: "sftp",
@@ -23,7 +24,7 @@ export const sftpUiContribution: PluginUiContribution = {
   },
   getSettingsPages: () => [{
     id: "transfers",
-    title: "SFTP Transfers",
+    title: "SFTP",
     load: () => import("./ui/SftpSettingsPage").then((module) => ({ default: module.SftpSettingsPage })),
   }],
   canRestoreSavedSession: () => false,
@@ -38,11 +39,16 @@ export const sftpUiContribution: PluginUiContribution = {
   activate: startTransferEventCoordinator,
   getHostActions: ({ openTab, host: hostServices }) => [{
     id: "sftp.open",
+    group: "plugin",
     label: "SFTP Browser",
+    icon: "M3 7h7l2 2h9v11H3z M3 7V4h7l2 3",
     showAsHostQuickAction: true,
     execute: async (host) => {
       if (!hostServices.isAvailable()) return;
-      const sftpSessionId = await connectSftpWithChallenges(host, hostServices);
+      const allowMultiple = hostServices.settings.getPlugin("sftp").allowMultipleBrowsersPerHost === true;
+      if (activateExistingSftpTab(hostServices.getWorkspaceTabs(), host.id, allowMultiple, hostServices.activateTab)) return;
+      const keepAliveSeconds = Number(hostServices.settings.getPlugin("sftp").keepAliveSeconds ?? 30);
+      const sftpSessionId = await connectSftpOncePerHost(host.id, allowMultiple, () => connectSftpWithChallenges(host, hostServices, keepAliveSeconds));
       if (!sftpSessionId) return;
       const sessionId = `sftp-tab-${sftpSessionId}`;
       openTab({

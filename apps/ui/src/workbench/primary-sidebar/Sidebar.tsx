@@ -27,6 +27,7 @@ export interface SidebarProps {
   onNewHost: () => void;
   onDuplicateHost: (host: HostRecord) => void;
   onDeleteHost: (host: HostRecord) => void;
+  onRenameHost: (host: HostRecord, name: string) => void;
   onToggleFavoriteHost: (host: HostRecord) => void;
   onSetHostColor: (host: HostRecord, color: string | null) => void;
   onReorderHosts: (items: Array<{ id: string; sortOrder: number; group: string }>) => void;
@@ -50,6 +51,7 @@ export function Sidebar({
 
   onDuplicateHost,
   onDeleteHost,
+  onRenameHost,
   onToggleFavoriteHost,
   onSetHostColor,
   onReorderHosts,
@@ -62,7 +64,7 @@ export function Sidebar({
   const [showHostFilter, setShowHostFilter] = useState(false);
   const [showHostAddress, setShowHostAddress] = useState(false);
   const [hostsMenu, setHostsMenu] = useState<{ x: number; y: number } | null>(null);
-  const [externalPlugins, setExternalPlugins] = useState<Array<{ id: string; name: string; version: string; placement: "workspace.tab" | "workspace.secondarySidebar" | "workspace.panel"; hostContextMenu: boolean }>>([]);
+  const [externalPlugins, setExternalPlugins] = useState<Array<{ id: string; name: string; version: string; placement: "workspace.tab" | "workspace.secondarySidebar" | "workspace.panel"; hostContextMenu: boolean; icon?: string }>>([]);
   const contributedSidebarActions = getInternalPluginSidebarActions(enabledInternalPluginIds);
   const { t } = useI18n();
   const enableTelnet = useStore(
@@ -73,10 +75,11 @@ export function Sidebar({
     let cancelled = false;
     const refresh = () => {
       void getShell().pluginsList().then((plugins) => {
-        if (!cancelled) setExternalPlugins(plugins.filter(({ manifest }) => manifest.ui?.hostContextMenu).map(({ manifest }) => ({
+        if (!cancelled) setExternalPlugins(plugins.filter(({ enabled, manifest }) => enabled && manifest.ui?.hostContextMenu).map(({ manifest }) => ({
           id: manifest.id,
           name: manifest.name,
           version: manifest.version,
+          icon: manifest.ui?.icon,
           placement: manifest.ui?.placement ?? "workspace.tab",
           hostContextMenu: manifest.ui?.hostContextMenu ?? false,
         })));
@@ -168,6 +171,7 @@ export function Sidebar({
           onEdit={onEditHost}
           onDuplicate={onDuplicateHost}
           onDelete={onDeleteHost}
+          onRename={onRenameHost}
           onToggleFavorite={onToggleFavoriteHost}
           onCopyHostname={(host) => void navigator.clipboard.writeText(host.hostname)}
           onCopyAddress={(host) => void navigator.clipboard.writeText(host.hostname)}
@@ -233,13 +237,13 @@ export function Sidebar({
               onClick={onRestore}
               className="rounded bg-accent/15 border border-accent/30 px-3 py-1 text-xs text-accent hover:bg-accent/25 transition-colors font-medium"
             >
-              Restore
+              {t("Restore")}
             </button>
             <button
               onClick={onDismissRestore}
               className="text-xs text-text-muted hover:text-text-primary transition-colors"
             >
-              Dismiss
+              {t("Dismiss")}
             </button>
           </div>
         </div>

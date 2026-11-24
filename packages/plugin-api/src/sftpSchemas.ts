@@ -18,11 +18,13 @@ export const sftpConnectRequestSchema = z.union([
     hostId: z.string(),
     username: z.string().min(1).optional(),
     password: z.string().min(1).optional(),
+    keepAliveSeconds: z.number().int().nonnegative().optional(),
   }),
   z.object({
     sessionId: z.string(),
     username: z.string().min(1).optional(),
     password: z.string().min(1).optional(),
+    keepAliveSeconds: z.number().int().nonnegative().optional(),
   })
 ]);
 export type SftpConnectRequest = z.infer<typeof sftpConnectRequestSchema>;

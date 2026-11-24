@@ -38,6 +38,7 @@ export const pluginManifestSchema = z.object({
   ui: z.object({
     placement: pluginUiPlacementSchema.optional(),
     slots: z.array(pluginUiSlotSchema).max(4).optional(),
+    icon: z.string().max(2048).regex(/^[MmLlHhVvCcSsQqTtAaZz0-9eE.,+\-\s]*$/).optional(),
     workspaceToolbar: z.boolean().optional(),
     hostContextMenu: z.boolean().optional(),
   }).strict().optional(),

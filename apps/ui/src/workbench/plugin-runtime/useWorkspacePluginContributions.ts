@@ -8,12 +8,14 @@ import { getShell } from "../shared/shell";
 
 interface ListedPlugin {
   grantedPermissions: string[];
+  enabled?: boolean;
   manifest: {
     id: string;
     name: string;
     ui?: {
       slots?: string[];
       placement?: string;
+      icon?: string;
       workspaceToolbar?: boolean;
     };
   };
@@ -24,6 +26,7 @@ export interface WorkspacePluginContribution {
   name: string;
   slots: string[];
   placement: string;
+  icon?: string;
   workspaceToolbar: boolean;
 }
 
@@ -33,6 +36,7 @@ export function toWorkspacePluginContribution(plugin: ListedPlugin): WorkspacePl
     name: plugin.manifest.name,
     slots: plugin.manifest.ui?.slots ?? [plugin.manifest.ui?.placement ?? pluginUiSlots.workspaceTab],
     placement: plugin.manifest.ui?.placement ?? pluginUiSlots.workspaceTab,
+    icon: plugin.manifest.ui?.icon,
     workspaceToolbar: plugin.manifest.ui?.workspaceToolbar === true,
   };
 }
@@ -67,17 +71,18 @@ export function useWorkspacePluginContributions(tabs: LayoutTab[]) {
   useEffect(() => {
     let cancelled = false;
     const reconcile = (listedPlugins: ListedPlugin[]) => {
-      setPlugins(listedPlugins.map(toWorkspacePluginContribution));
+      const enabledPlugins = listedPlugins.filter((plugin) => plugin.enabled !== false);
+      setPlugins(enabledPlugins.map(toWorkspacePluginContribution));
       closeUninstalledExternalPluginTabs(
-        new Set(listedPlugins.map((plugin) => plugin.manifest.id))
+        new Set(enabledPlugins.map((plugin) => plugin.manifest.id))
       );
       sessionInputRouterStore.getState().cleanOwners(
-        listedPlugins
+        enabledPlugins
           .filter((plugin) => plugin.grantedPermissions.includes("sessions.broadcast"))
           .map((plugin) => plugin.manifest.id)
       );
       const panelTarget = useSecondarySidebarStore.getState().plugin;
-      if (panelTarget?.source === "external" && !listedPlugins.some((plugin) => plugin.manifest.id === panelTarget.pluginId)) {
+      if (panelTarget?.source === "external" && !enabledPlugins.some((plugin) => plugin.manifest.id === panelTarget.pluginId)) {
         useSecondarySidebarStore.getState().closePlugin();
       }
     };

@@ -16,6 +16,10 @@ const setPermissionsRequestSchema = z.object({
   id: z.string().regex(/^[a-z0-9]+(?:[.-][a-z0-9]+)*$/).max(80),
   permissions: z.array(pluginPermissionSchema).max(32),
 }).strict();
+const setEnabledRequestSchema = z.object({
+  id: z.string().regex(/^[a-z0-9]+(?:[.-][a-z0-9]+)*$/).max(80),
+  enabled: z.boolean(),
+}).strict();
 const pluginIdSchema = z.string().regex(/^[a-z0-9]+(?:[.-][a-z0-9]+)*$/).max(80);
 const invokeRequestSchema = z.object({
   id: pluginIdSchema,
@@ -125,6 +129,7 @@ export function registerExternalPluginsIpc(
     recentInvocations.set(invocationKey, recent);
     const plugin = (await manager.list()).find(({ manifest }) => manifest.id === request.id);
     if (!plugin) throw new Error("Plugin is not installed");
+    if (!plugin.enabled) throw new Error("Plugin is disabled");
     const permissionByMethod = {
       "hosts.list": "hosts.read",
       "storage.list": "storage.read",
@@ -203,10 +208,10 @@ export function registerExternalPluginsIpc(
       if (request.args.length < 2 || request.args.length > 3) throw new Error("Invalid systems.inspect arguments");
       const [rawSessionId, rawOperation, rawTarget] = request.args;
       const sessionId = sessionIdSchema.parse(rawSessionId);
-      const operation = z.enum(["processes", "ports", "docker", "images", "volumes", "networks", "compose", "metrics", "disk-details", "terminate-process", "start-container", "stop-container"]).parse(rawOperation);
+      const operation = z.enum(["processes", "ports", "docker", "images", "volumes", "networks", "compose", "metrics", "disk-details", "terminate-process", "renice-process", "start-container", "stop-container"]).parse(rawOperation);
       const target = rawTarget === undefined ? undefined : z.string().max(128).parse(rawTarget);
       const requiredPermission = operation === "metrics" || operation === "disk-details" ? "monitoring.read"
-        : operation === "terminate-process" ? "processes.terminate"
+        : operation === "terminate-process" || operation === "renice-process" ? "processes.terminate"
           : operation === "start-container" || operation === "stop-container" ? "docker.manage"
             : "processes.read";
       if (!plugin.grantedPermissions.includes(requiredPermission)) throw new Error(`Plugin lacks permission: ${requiredPermission}`);
@@ -242,8 +247,18 @@ export function registerExternalPluginsIpc(
           command = "read cpu u n s idle w irq sirq st rest < /proc/stat; total1=$((u+n+s+idle+w+irq+sirq+st)); idle1=$((idle+w)); sleep 1; read cpu u n s idle w irq sirq st rest < /proc/stat; total2=$((u+n+s+idle+w+irq+sirq+st)); idle2=$((idle+w)); cpu=$(awk -v t1=$total1 -v t2=$total2 -v i1=$idle1 -v i2=$idle2 'BEGIN { if (t2==t1) print 0; else printf \"%.1f\", 100*(1-(i2-i1)/(t2-t1)) }'); mem=$(awk '/MemTotal:/ {t=$2} /MemAvailable:/ {a=$2} END {if(t) printf \"%.1f\",100*(t-a)/t; else print 0}' /proc/meminfo); memTotal=$(awk '/MemTotal:/ {print $2}' /proc/meminfo); memAvailable=$(awk '/MemAvailable:/ {print $2}' /proc/meminfo); cores=$(grep -c '^processor' /proc/cpuinfo); load1=$(awk '{print $1}' /proc/loadavg); uptime=$(awk '{printf \"%d\",$1}' /proc/uptime); disk=$(df -P / | awk 'NR==2 {gsub(/%/,\"\",$5); print $5+0}'); net=$(awk -F'[: ]+' 'NR>2 {rx+=$3; tx+=$11} END {printf \"%d %d\",rx,tx}' /proc/net/dev); set -- $net; printf '{\"cpuPercent\":%s,\"memoryPercent\":%s,\"diskPercent\":%s,\"networkRxBytes\":%s,\"networkTxBytes\":%s,\"memoryTotalKb\":%s,\"memoryAvailableKb\":%s,\"cpuCores\":%s,\"load1\":%s,\"uptimeSeconds\":%s}' \"$cpu\" \"$mem\" \"$disk\" \"${1:-0}\" \"${2:-0}\" \"${memTotal:-0}\" \"${memAvailable:-0}\" \"${cores:-0}\" \"${load1:-0}\" \"${uptime:-0}\"";
           break;
         case "terminate-process":
-          if (!target || !/^\d{1,10}$/.test(target) || Number(target) < 1) throw new Error("Invalid process ID");
-          command = `kill -TERM -- ${Number(target)} 2>&1`;
+          {
+            const match = target?.match(/^(\d{1,10})(?::(TERM|KILL))?$/);
+            if (!match || Number(match[1]) < 1) throw new Error("Invalid process ID or signal");
+            command = `kill -${match[2] ?? "TERM"} -- ${Number(match[1])} 2>&1`;
+          }
+          break;
+        case "renice-process":
+          {
+            const match = target?.match(/^(\d{1,10}):(-?\d{1,2})$/);
+            if (!match || Number(match[1]) < 1 || Number(match[2]) < -20 || Number(match[2]) > 19) throw new Error("Invalid process ID or priority");
+            command = `renice -n ${Number(match[2])} -p ${Number(match[1])} 2>&1`;
+          }
           break;
         case "start-container":
         case "stop-container":
@@ -283,6 +298,11 @@ export function registerExternalPluginsIpc(
   ipc.handle(ipcChannels.plugins.setPermissions, (_event, request: unknown) => {
     const parsed = setPermissionsRequestSchema.parse(request);
     return manager.setPermissions(parsed.id, parsed.permissions);
+  });
+  ipc.handle(ipcChannels.plugins.setEnabled, async (_event, request: unknown) => {
+    const parsed = setEnabledRequestSchema.parse(request);
+    await manager.setEnabled(parsed.id, parsed.enabled);
+    return { restartRequired: true };
   });
   ipc.handle(ipcChannels.plugins.uninstall, (_event, id: unknown) => {
     return manager.uninstall(pluginIdSchema.parse(id));

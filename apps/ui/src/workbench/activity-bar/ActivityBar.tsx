@@ -29,7 +29,7 @@ export function ActivityBar({
 }: ActivityBarProps) {
   const { t } = useI18n();
   const [workspaceMenuOpen, setWorkspaceMenuOpen] = useState(false);
-  const [navigationPlugins, setNavigationPlugins] = useState<Array<{ id: string; name: string; placement: "workspace.tab" | "workspace.secondarySidebar" | "workspace.panel"; slots: string[] }>>([]);
+  const [navigationPlugins, setNavigationPlugins] = useState<Array<{ id: string; name: string; icon?: string; placement: "workspace.tab" | "workspace.secondarySidebar" | "workspace.panel"; slots: string[] }>>([]);
   const sidebarToggleLabel = sidebarOpen
     ? t("Collapse primary sidebar")
     : t("Expand primary sidebar");
@@ -49,7 +49,7 @@ export function ActivityBar({
           const ui = manifest.ui;
           const slots = ui?.slots ?? [ui?.placement ?? pluginUiSlots.workspaceTab];
           if (!slots.includes(pluginUiSlots.navigation)) return [];
-          return [{ id: manifest.id, name: manifest.name, placement: ui?.placement ?? pluginUiSlots.workspaceTab, slots }];
+          return [{ id: manifest.id, name: manifest.name, icon: ui?.icon, placement: ui?.placement ?? pluginUiSlots.workspaceTab, slots }];
         }));
       }).catch(() => { if (!cancelled) setNavigationPlugins([]); });
     };
@@ -119,12 +119,12 @@ export function ActivityBar({
         <button
           key={plugin.id}
           type="button"
-          aria-label={plugin.name}
-          title={plugin.name}
-          onClick={() => onOpenPlugin(plugin.id, plugin.slots.includes(pluginUiSlots.workspaceTab) ? pluginUiSlots.workspaceTab : plugin.placement, plugin.name)}
+          aria-label={t(plugin.name)}
+          title={t(plugin.name)}
+          onClick={() => onOpenPlugin(plugin.id, plugin.slots.includes(pluginUiSlots.workspaceTab) ? pluginUiSlots.workspaceTab : plugin.placement, t(plugin.name))}
           className="flex size-9 items-center justify-center rounded-md text-text-muted transition-colors hover:bg-base-700/60 hover:text-text-primary"
         >
-          <PluginIcon pluginId={plugin.id} size={18} />
+          <PluginIcon iconPath={plugin.icon} size={18} />
         </button>
       ))}
 

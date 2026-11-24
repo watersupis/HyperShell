@@ -49,11 +49,13 @@ export function TabIcon({
   sessionState,
   isActive,
   color,
+  pluginIconPath,
 }: {
   tab: LayoutTab;
   sessionState: string | undefined;
   isActive: boolean;
   color?: string;
+  pluginIconPath?: string;
 }) {
   const tint = stateTint(sessionState, isActive);
   const pluginPresentation = getInternalPluginTabPresentation(tab);
@@ -63,7 +65,11 @@ export function TabIcon({
       className={`flex h-3.5 w-3.5 shrink-0 items-center justify-center ${tint}`}
       style={color ? { color } : undefined}
     >
-      {pluginPresentation?.icon === "folder" ? (
+      {pluginIconPath ? (
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+          <path d={pluginIconPath} stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
+      ) : pluginPresentation?.icon === "folder" ? (
         <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
           <path d="M2 4.5A1.5 1.5 0 013.5 3H6.5L8 5H12.5A1.5 1.5 0 0114 6.5V11.5A1.5 1.5 0 0112.5 13H3.5A1.5 1.5 0 012 11.5V4.5Z" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round" />
         </svg>

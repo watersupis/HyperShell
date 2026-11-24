@@ -42,19 +42,19 @@ export const plugin: HyperShellPlugin = {
     root.className = "tools";
     const style = element("style");
     style.textContent = `
-      *{box-sizing:border-box}[hidden]{display:none!important}.tools{display:grid;gap:9px;width:100%;margin:0;color:var(--plugin-text);font:12px/1.45 system-ui,sans-serif}
+      *{box-sizing:border-box}[hidden]{display:none!important}.tools{display:grid;grid-template-rows:auto auto auto auto auto minmax(180px,1fr) auto auto;gap:8px;width:100%;height:calc(100vh - 24px);min-height:0;margin:0;color:var(--plugin-text);font:12px/1.45 system-ui,sans-serif}
       .heading{display:flex;align-items:center;justify-content:space-between;gap:8px}.heading h1{margin:0;font-size:14px;font-weight:650}
       .subtle,.status{color:var(--plugin-muted);font-size:10px}.controls{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:6px;align-items:center}
       select,button,input{min-height:32px;border:1px solid var(--plugin-border);border-radius:5px;background:var(--plugin-panel);color:var(--plugin-text);padding:5px 8px;font:inherit}
       select{width:100%;min-width:0}button{cursor:pointer;white-space:nowrap}button:hover:not(:disabled),[aria-selected="true"]{background:var(--plugin-raised)}button:disabled{opacity:.55;cursor:default}
       input[type="search"]{width:100%;min-width:0}
       .status{min-height:15px;overflow-wrap:anywhere}.status[data-error="true"]{color:var(--plugin-danger)}.tabs{display:flex;gap:2px;overflow-x:auto;padding:3px;border:1px solid var(--plugin-border);border-radius:7px;background:var(--plugin-raised)}
-      .tab{min-width:max-content;padding:5px 10px;border-color:transparent;background:transparent;color:var(--plugin-muted)}.tab[aria-selected="true"]{border-color:var(--plugin-border);background:var(--plugin-panel);color:var(--plugin-text)}
-      .toolbar{display:flex;flex-wrap:wrap;gap:7px;align-items:center}.toolbar input{flex:1;min-width:150px}.table-wrap{max-height:62vh;overflow:auto;border:1px solid var(--plugin-border);border-radius:6px;background:var(--plugin-panel)}
-      table{width:100%;border-collapse:collapse;text-align:left;font-size:11px}th,td{padding:8px 9px;border-bottom:1px solid var(--plugin-border);vertical-align:top}th{position:sticky;top:0;background:var(--plugin-raised);color:var(--plugin-muted);font-weight:600;white-space:nowrap}td{overflow-wrap:anywhere}tbody tr:last-child td{border-bottom:0}tbody tr:hover{background:var(--plugin-raised)}
-      .mono{font:11px/1.45 ui-monospace,Consolas,monospace;white-space:pre-wrap;overflow-wrap:anywhere}.empty{padding:22px 12px;border:1px dashed var(--plugin-border);border-radius:4px;color:var(--plugin-muted);text-align:center}
+      .tab{min-width:max-content;flex:1;padding:5px 10px;border-color:transparent;background:transparent;color:var(--plugin-muted)}.tab[aria-selected="true"]{border-color:var(--plugin-border);background:var(--plugin-panel);color:var(--plugin-text)}
+      .toolbar{display:flex;flex-wrap:wrap;gap:7px;align-items:center}.toolbar input{flex:1;min-width:150px}.table-wrap{height:100%;min-height:0;overflow:auto;border:1px solid var(--plugin-border);border-radius:6px;background:var(--plugin-panel)}
+      .tools>section{min-height:0}table{width:100%;border-collapse:collapse;text-align:left;font-size:11px}th,td{padding:8px 9px;border-bottom:1px solid var(--plugin-border);vertical-align:top}th{position:sticky;top:0;z-index:1;background:var(--plugin-raised);color:var(--plugin-muted);font-weight:600;white-space:nowrap}th button{min-height:0;padding:0;border:0;background:transparent;color:inherit}td{max-width:280px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;overflow-wrap:normal}tbody tr:last-child td{border-bottom:0}tbody tr:hover{background:var(--plugin-raised)}tbody tr[aria-selected="true"]{background:var(--plugin-raised);box-shadow:inset 2px 0 var(--plugin-accent,#38bdf8)}tbody tr[aria-selected="true"] td{max-width:none;overflow:visible;text-overflow:clip;white-space:normal;overflow-wrap:anywhere}tbody tr{cursor:pointer}
+      .mono{font:11px/1.45 ui-monospace,Consolas,monospace;white-space:nowrap;overflow-wrap:normal}tbody tr[aria-selected="true"] .mono{white-space:pre-wrap;overflow-wrap:anywhere}.empty{padding:22px 12px;border:1px dashed var(--plugin-border);border-radius:4px;color:var(--plugin-muted);text-align:center}
       .danger-button{color:var(--plugin-danger)}.confirm-overlay{position:fixed;inset:0;z-index:1000;display:grid;place-items:center;padding:16px;background:#0008}.confirm-dialog{display:grid;gap:14px;width:min(360px,100%);padding:16px;border:1px solid var(--plugin-border);border-radius:5px;background:var(--plugin-panel);color:var(--plugin-text)}.confirm-dialog p{margin:0}.confirm-actions{display:flex;justify-content:flex-end;gap:8px}
-      @media(max-width:400px){.tools{gap:10px}.tab{padding:6px 7px}.table-wrap{max-height:56vh}th,td{padding:7px 6px}}
+      @media(max-width:600px){.tools{grid-template-rows:auto auto auto auto auto minmax(160px,1fr) auto auto}.controls{grid-template-columns:minmax(0,1fr) auto auto}.tab{padding:5px 7px}th,td{padding:7px 6px}}
     `;
     document.head.append(style);
     document.body.replaceChildren(root);
@@ -62,18 +62,21 @@ export const plugin: HyperShellPlugin = {
     const heading = element("div");
     heading.className = "heading";
     const title = element("h1", label("Process & Port Manager", "进程与端口管理"));
-    const subtitle = element("span", label("SSH tools", "SSH 工具"));
+    const subtitle = element("span", label("Remote tools", "远程工具"));
     subtitle.className = "subtle";
     heading.append(title, subtitle);
     const controls = element("div");
     controls.className = "controls";
     const sessionSelect = document.createElement("select");
-    sessionSelect.setAttribute("aria-label", label("SSH host", "SSH 主机"));
+    sessionSelect.setAttribute("aria-label", label("Remote host", "远程主机"));
     const autoRefresh = document.createElement("select");
     autoRefresh.setAttribute("aria-label", label("Auto refresh", "自动刷新"));
     for (const seconds of [0, 2, 5, 10]) { const option = element("option", seconds ? `${seconds} ${label("sec", "秒")}` : label("Off", "关闭")); option.value = String(seconds); autoRefresh.append(option); }
     autoRefresh.value = "2";
-    controls.append(sessionSelect, autoRefresh);
+    const refreshButton = element("button", "↻");
+    refreshButton.title = label("Refresh now", "立即刷新");
+    refreshButton.setAttribute("aria-label", refreshButton.title);
+    controls.append(sessionSelect, refreshButton, autoRefresh);
     const status = element("div");
     status.className = "status";
     const tabs = element("nav");
@@ -86,17 +89,51 @@ export const plugin: HyperShellPlugin = {
     filterInput.setAttribute("aria-label", filterInput.placeholder);
     const resultCount = element("span"); resultCount.className = "subtle";
     const processActions = element("div"); processActions.className = "toolbar";
-    const pidInput = document.createElement("input"); pidInput.inputMode = "numeric"; pidInput.placeholder = label("Process ID", "进程 PID");
-    pidInput.setAttribute("aria-label", pidInput.placeholder);
-    const terminateButton = element("button", label("Terminate", "结束进程")); terminateButton.className = "danger-button";
-    terminateButton.onclick = async () => {
-      if (!/^\d{1,10}$/.test(pidInput.value) || Number(pidInput.value) < 1) { pidInput.setCustomValidity(label("Enter a valid process ID.", "请输入有效的进程 PID。")); pidInput.reportValidity(); pidInput.setCustomValidity(""); return; }
-      if (!await confirmAction(label(`Send TERM to process ${pidInput.value}?`, `确定向进程 ${pidInput.value} 发送终止信号？`), chinese)) return;
-      try { await context.host.systems.inspect(sessionSelect.value, "terminate-process", pidInput.value); await refresh(); }
-      catch (error) { setError(error); }
+    let selectedPid: string | null = null;
+    let selectedRowKey: string | null = null;
+    let interactionVersion = 0;
+    let autoTimer: ReturnType<typeof setInterval> | undefined;
+    const selectedProcess = element("span", label("No process selected", "未选择进程"));
+    selectedProcess.className = "subtle";
+    const terminateButton = element("button", label("Terminate", "终止")); terminateButton.className = "danger-button";
+    const forceButton = element("button", label("Force end", "强制结束")); forceButton.className = "danger-button";
+    const lowerPriorityButton = element("button", label("Lower priority +10", "降低优先级 +10"));
+    const resetPriorityButton = element("button", label("Restore priority 0", "恢复优先级 0"));
+    const raisePriorityButton = element("button", label("Raise priority -5", "提高优先级 -5"));
+    const processActionButtons = [terminateButton, forceButton, lowerPriorityButton, resetPriorityButton, raisePriorityButton];
+    for (const button of processActionButtons) button.disabled = true;
+    const setSelectedPid = (pid: string | null) => {
+      selectedPid = pid;
+      selectedProcess.textContent = selectedPid ? `${label("Selected PID", "已选 PID")}: ${selectedPid}` : label("No process selected", "未选择进程");
+      for (const button of processActionButtons) button.disabled = !selectedPid;
     };
-    processActions.append(pidInput, terminateButton);
-    root.append(heading, controls, tabs, filterInput, status, content, resultCount, processActions);
+    const pauseAutoRefresh = () => {
+      if (autoRefresh.value === "0") return;
+      autoRefresh.value = "0";
+      if (autoTimer) clearInterval(autoTimer);
+      autoTimer = undefined;
+    };
+    const runProcessAction = async (operation: "terminate-process" | "renice-process", value: string, confirmation?: string, clearSelection = false) => {
+      if (!selectedPid) return;
+      if (confirmation && !await confirmAction(confirmation, chinese)) return;
+      try {
+        await context.host.systems.inspect(sessionSelect.value, operation, value);
+        if (clearSelection) {
+          selectedPid = null;
+          selectedRowKey = null;
+          setSelectedPid(null);
+          showTable(lastHeaders, lastRows);
+        }
+        await refresh();
+      } catch (error) { setError(error); }
+    };
+    terminateButton.onclick = () => selectedPid && void runProcessAction("terminate-process", `${selectedPid}:TERM`, label(`Send TERM to process ${selectedPid}?`, `确定向进程 ${selectedPid} 发送终止信号？`), true);
+    forceButton.onclick = () => selectedPid && void runProcessAction("terminate-process", `${selectedPid}:KILL`, label(`Force kill process ${selectedPid}?`, `确定强制结束进程 ${selectedPid}？`), true);
+    lowerPriorityButton.onclick = () => selectedPid && void runProcessAction("renice-process", `${selectedPid}:10`);
+    resetPriorityButton.onclick = () => selectedPid && void runProcessAction("renice-process", `${selectedPid}:0`);
+    raisePriorityButton.onclick = () => selectedPid && void runProcessAction("renice-process", `${selectedPid}:-5`);
+    processActions.append(selectedProcess, ...processActionButtons);
+    root.append(heading, tabs, controls, filterInput, status, content, resultCount, processActions);
 
     let sessions: Session[] = [];
     let activeView: View = "processes";
@@ -105,7 +142,17 @@ export const plugin: HyperShellPlugin = {
     let lastRows: string[][] = [];
     let sortColumn = -1;
     let sortDescending = true;
-    let autoTimer: ReturnType<typeof setInterval> | undefined;
+    const rowNodes = new Map<string, HTMLTableRowElement>();
+    const renderedCells = new WeakMap<HTMLTableRowElement, string[]>();
+    const tableWrap = element("div"); tableWrap.className = "table-wrap";
+    const table = element("table");
+    const thead = element("thead");
+    const tbody = element("tbody");
+    table.append(thead, tbody);
+    tableWrap.append(table);
+    const emptyPanel = element("div"); emptyPanel.className = "empty"; emptyPanel.hidden = true;
+    content.append(tableWrap, emptyPanel);
+    showEmpty(label("Loading data…", "正在加载数据…"));
     const actions: Array<{ id: View; en: string; zh: string }> = [
       { id: "processes", en: "Processes", zh: "进程" },
       { id: "containers", en: "Containers", zh: "容器" },
@@ -117,10 +164,9 @@ export const plugin: HyperShellPlugin = {
     ];
 
     function showEmpty(message: string) {
-      content.replaceChildren();
-      const empty = element("div", message);
-      empty.className = "empty";
-      content.append(empty);
+      emptyPanel.textContent = message;
+      emptyPanel.hidden = false;
+      tableWrap.hidden = true;
     }
 
     function showTable(headers: string[], rows: string[][]) {
@@ -133,36 +179,78 @@ export const plugin: HyperShellPlugin = {
         return sortDescending ? -result : result;
       });
       resultCount.textContent = `${visibleRows.length} / ${rows.length} ${label("items", "项")}`;
-      content.replaceChildren();
       if (!visibleRows.length) {
         showEmpty(label("No results.", "没有找到结果。"));
         return;
       }
-      const wrap = element("div");
-      wrap.className = "table-wrap";
-      const table = element("table");
-      const thead = element("thead");
-      const headerRow = element("tr");
-      headers.forEach((header, index) => {
-        const th = element("th");
-        const sortButton = element("button", `${header} ${sortColumn === index ? sortDescending ? "↓" : "↑" : "↕"}`);
-        sortButton.onclick = () => { sortDescending = sortColumn === index ? !sortDescending : true; sortColumn = index; showTable(lastHeaders, lastRows); };
-        th.append(sortButton); headerRow.append(th);
-      });
-      thead.append(headerRow);
-      const tbody = element("tbody");
+      emptyPanel.hidden = true;
+      tableWrap.hidden = false;
+      const headerSignature = JSON.stringify(headers);
+      if (thead.dataset.signature !== headerSignature) {
+        thead.dataset.signature = headerSignature;
+        const headerRow = element("tr");
+        headers.forEach((header, index) => {
+          const th = element("th");
+          const sortButton = element("button", `${header} ${sortColumn === index ? sortDescending ? "↓" : "↑" : "↕"}`);
+          sortButton.onclick = () => { sortDescending = sortColumn === index ? !sortDescending : true; sortColumn = index; showTable(lastHeaders, lastRows); };
+          th.append(sortButton); headerRow.append(th);
+        });
+        thead.replaceChildren(headerRow);
+      } else {
+        thead.querySelectorAll("th button").forEach((button, index) => {
+          button.textContent = `${headers[index]} ${sortColumn === index ? sortDescending ? "↓" : "↑" : "↕"}`;
+        });
+      }
+      const liveKeys = new Set<string>();
+      const duplicateKeys = new Map<string, number>();
       for (const cells of visibleRows) {
-        const row = element("tr");
-        for (const [index, cell] of cells.entries()) {
-          const td = element("td", cell);
-          if (index === 0 && (activeView === "processes" || activeView === "ports")) td.className = "mono";
-          row.append(td);
+        const baseKey = cells[0] ?? "";
+        const duplicate = duplicateKeys.get(baseKey) ?? 0;
+        duplicateKeys.set(baseKey, duplicate + 1);
+        const key = `${baseKey}\u0000${duplicate}`;
+        liveKeys.add(key);
+        let row = rowNodes.get(key);
+        if (!row) {
+          row = element("tr");
+          row.tabIndex = 0;
+          const selectRow = () => {
+            pauseAutoRefresh();
+            interactionVersion += 1;
+            selectedRowKey = key;
+            setSelectedPid(activeView === "processes" ? baseKey : null);
+            tbody.querySelectorAll("tr").forEach((item) => item.setAttribute("aria-selected", String(item === row)));
+          };
+          row.onclick = selectRow;
+          row.onkeydown = (event) => {
+            if (event.key !== "Enter" && event.key !== " ") return;
+            event.preventDefault();
+            selectRow();
+          };
+          rowNodes.set(key, row);
         }
+        const previous = renderedCells.get(row) ?? [];
+        while (row.children.length < cells.length) row.append(element("td"));
+        while (row.children.length > cells.length) row.lastElementChild?.remove();
+        cells.forEach((cell, index) => {
+          const td = row!.children[index] as HTMLTableCellElement;
+          if (previous[index] !== cell) td.textContent = cell;
+          td.className = index === 0 && (activeView === "processes" || activeView === "ports") ? "mono" : "";
+          td.title = cell;
+        });
+        renderedCells.set(row, cells);
+        row.setAttribute("aria-selected", String(selectedRowKey === key));
         tbody.append(row);
       }
-      table.append(thead, tbody);
-      wrap.append(table);
-      content.append(wrap);
+      for (const [key, row] of rowNodes) {
+        if (!liveKeys.has(key)) { row.remove(); rowNodes.delete(key); }
+      }
+      if (selectedRowKey && !liveKeys.has(selectedRowKey)) {
+        selectedRowKey = null;
+        setSelectedPid(null);
+      }
+      if (selectedPid && !visibleRows.some((row) => row[0] === selectedPid)) {
+        setSelectedPid(null);
+      }
     }
 
     function renderRawLines(raw: string) {
@@ -186,12 +274,13 @@ export const plugin: HyperShellPlugin = {
     async function refresh() {
       if (loading || !sessionSelect.value) return;
       loading = true;
+      const requestVersion = interactionVersion;
       status.removeAttribute("data-error");
-      status.textContent = label("Loading…", "正在读取…");
-      showEmpty(label("Loading data…", "正在加载数据…"));
+      status.textContent = sessions.find((session) => session.id === sessionSelect.value)?.hostName ?? "";
       try {
         const operation = activeView === "containers" ? "docker" : activeView;
         const raw = await context.host.systems.inspect(sessionSelect.value, operation);
+        if (requestVersion !== interactionVersion) return;
         if (["containers", "images", "volumes", "networks", "compose"].includes(activeView)) {
           let entries: Array<Record<string, unknown>> = [];
           if (activeView === "compose") {
@@ -234,7 +323,15 @@ export const plugin: HyperShellPlugin = {
                   await refresh();
                 } catch (error) { setError(error); }
               };
-              row.lastElementChild?.replaceChildren(action);
+              const actionCell = row.lastElementChild;
+              if (actionCell) {
+                const existingAction = actionCell.querySelector("button");
+                if (existingAction) {
+                  existingAction.textContent = action.textContent;
+                  existingAction.className = action.className;
+                  existingAction.onclick = action.onclick;
+                } else actionCell.replaceChildren(action);
+              }
             });
           }
         } else if (activeView === "processes") {
@@ -279,6 +376,8 @@ export const plugin: HyperShellPlugin = {
       button.setAttribute("aria-selected", String(activeView === item.id));
       button.onclick = () => {
         activeView = item.id;
+        selectedRowKey = null;
+        setSelectedPid(null);
         processActions.hidden = activeView !== "processes";
         tabs.querySelectorAll("button").forEach((tab) => tab.setAttribute("aria-selected", String(tab === button)));
         filterInput.value = "";
@@ -288,6 +387,7 @@ export const plugin: HyperShellPlugin = {
       tabs.append(button);
     }
     sessionSelect.onchange = () => void refresh();
+    refreshButton.onclick = () => void refresh();
     filterInput.oninput = () => showTable(lastHeaders, lastRows);
     autoRefresh.onchange = () => {
       if (autoTimer) clearInterval(autoTimer);

@@ -360,7 +360,7 @@ export async function resolveSftpConnectionOptions(
     profileFromResolver?.proxyJump ??
     effectiveConfig?.proxyJump ??
     fromConfig?.proxyJump;
-  const keepAliveSeconds = profileFromResolver?.keepAliveSeconds;
+  const keepAliveSeconds = profileFromResolver?.keepAliveSeconds ?? request.keepAliveSeconds ?? 30;
 
   const allKeyPaths = resolveAllIdentityFiles();
   const privateKeyPath = allKeyPaths[0] ?? undefined;

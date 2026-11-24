@@ -1,5 +1,6 @@
-import { BrowserWindow, dialog, screen } from "electron";
+import { BrowserWindow, ipcMain, screen } from "electron";
 import path from "node:path";
+import { ipcChannels } from "@hypershell/shared";
 import { getOrCreateSettingsRepo } from "../platform/storage/hostsRepositoryService";
 import { sessionManager } from "../platform/process/sessionRuntime";
 import { resolveAppIconPath } from "./resolveAppIconPath";
@@ -96,16 +97,18 @@ function persistWindowState(win: BrowserWindow): void {
   saveWindowState(bounds, isMaximized);
 }
 
-function isConfirmOnCloseEnabled(): boolean {
+function getCloseConfirmationSettings(): { enabled: boolean } {
   try {
     const row = getOrCreateSettingsRepo().get(APP_SETTINGS_KEY);
     if (!row?.value) {
-      return true;
+      return { enabled: true };
     }
     const parsed = JSON.parse(row.value) as { general?: { confirmOnClose?: boolean } };
-    return parsed.general?.confirmOnClose !== false;
+    return {
+      enabled: parsed.general?.confirmOnClose !== false,
+    };
   } catch {
-    return true;
+    return { enabled: true };
   }
 }
 
@@ -190,6 +193,23 @@ export function createMainWindow(): BrowserWindow {
   });
 
   let closeConfirmed = false;
+  let closeConfirmationPending = false;
+
+  const onCloseConfirmationResponse = (event: Electron.IpcMainEvent, shouldClose: unknown): void => {
+    if (event.sender !== win.webContents || !closeConfirmationPending || typeof shouldClose !== "boolean") {
+      return;
+    }
+    closeConfirmationPending = false;
+    if (shouldClose) {
+      closeConfirmed = true;
+      win.close();
+    }
+  };
+
+  ipcMain.on(ipcChannels.app.closeConfirmationResponse, onCloseConfirmationResponse);
+  win.on("closed", () => {
+    ipcMain.removeListener(ipcChannels.app.closeConfirmationResponse, onCloseConfirmationResponse);
+  });
 
   win.on("close", (event) => {
     // Save window state regardless of confirmation outcome.
@@ -206,28 +226,15 @@ export function createMainWindow(): BrowserWindow {
       return;
     }
 
-    if (!isConfirmOnCloseEnabled()) {
+    const closeConfirmation = getCloseConfirmationSettings();
+    if (!closeConfirmation.enabled) {
       return;
     }
 
     event.preventDefault();
-
-    void dialog
-      .showMessageBox(win, {
-        type: "question",
-        buttons: ["Close", "Cancel"],
-        defaultId: 1,
-        cancelId: 1,
-        title: "Active Sessions",
-        message: `You have ${count} active session${count > 1 ? "s" : ""}. Close anyway?`
-      })
-      .then(({ response }) => {
-        if (response === 0) {
-          closeConfirmed = true;
-          win.close();
-        }
-      })
-      .catch(() => { /* window destroyed before user responded */ });
+    if (closeConfirmationPending) return;
+    closeConfirmationPending = true;
+    win.webContents.send(ipcChannels.app.closeConfirmation, { count });
   });
 
   return win;

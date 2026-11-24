@@ -28,11 +28,6 @@ export const localTerminalUiContribution: PluginUiContribution = {
     import("./ui/LocalTerminalSidebar").then((module) => ({ default: module.LocalTerminalSidebar })),
   loadSessionOpenPrompt: () =>
     import("./ui/ClaudeResumePrompt").then((module) => ({ default: module.ClaudeResumePrompt })),
-  getSettingsPages: () => [{
-    id: "sidebar",
-    title: "Local Terminal",
-    load: () => import("./ui/LocalTerminalSettingsPage").then((module) => ({ default: module.LocalTerminalSettingsPage })),
-  }],
   getSessionOpenData: (tab) => {
     const profile = localProfilesStore.getState().profiles.find((item) => item.id === tab.profileId);
     const recoveryData = tab.pluginData?.["local-terminal"];

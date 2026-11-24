@@ -38,6 +38,7 @@ function renderDialog(invoke: ReturnType<typeof vi.fn>, open = true) {
     Modal: TestModal,
     ui: { Button: TestButton },
     pluginMain: { invoke },
+    i18n: { translate: (key: string) => key, getLocale: () => "en" },
   } as unknown as PluginUiHostServices;
 
   render(

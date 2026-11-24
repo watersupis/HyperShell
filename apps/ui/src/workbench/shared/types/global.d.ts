@@ -127,6 +127,7 @@ import type {
   ImportSshManagerRequest,
   ImportSshManagerResponse,
   HostFingerprintRecord,
+  HostConnectionInfo,
   HostFingerprintLookupRequest,
   HostFingerprintTrustRequest,
   HostFingerprintRemoveRequest,
@@ -163,6 +164,7 @@ declare global {
       onSessionEvent?: (listener: (event: SessionEvent) => void) => () => void;
       onQuickConnect?: (listener: () => void) => () => void;
       listHosts?: () => Promise<HostRecord[]>;
+      getHostConnectionInfo?: (request: { hostId: string }) => Promise<HostConnectionInfo | null>;
       setHostStatusTargets?: (request: HostStatusTargetsRequest) => Promise<void>;
       onHostStatus?: (listener: (event: HostStatusEvent) => void) => () => void;
       upsertHost?: (request: UpsertHostRequest) => Promise<HostRecord>;
@@ -233,6 +235,7 @@ declare global {
       fsShowSaveDialog?: (options?: { defaultPath?: string; filters?: Array<{ name: string; extensions: string[] }> }) => Promise<string | null>;
       fsShowOpenDialog?: (options?: { title?: string; defaultPath?: string; filters?: Array<{ name: string; extensions: string[] }>; directory?: boolean }) => Promise<string | null>;
       fsOpenItem?: (request: { path: string }) => Promise<void>;
+      fsOpenTerminalDirectory?: (request: { kind: "logs" | "recordings"; path?: string }) => Promise<void>;
       fsShowInFolder?: (request: { path: string }) => Promise<void>;
       fsTrash?: (request: { path: string }) => Promise<void>;
       fsRename?: (request: { oldPath: string; newPath: string }) => Promise<void>;
@@ -270,10 +273,11 @@ declare global {
         manifest: {
           formatVersion: 1; id: string; name: string; version: string; apiVersion: string; entrypoint: string; description: string;
           permissions: string[]; contributions: string[]; dataImports?: string[];
-          ui?: { placement?: "workspace.tab" | "workspace.secondarySidebar" | "workspace.panel"; slots?: Array<"sidebar.navigation" | "terminal.toolbar" | "workspace.tab" | "workspace.secondarySidebar" | "workspace.panel" | "workspace.header">; workspaceToolbar?: boolean; hostContextMenu?: boolean };
+          ui?: { placement?: "workspace.tab" | "workspace.secondarySidebar" | "workspace.panel"; slots?: Array<"sidebar.navigation" | "terminal.toolbar" | "workspace.tab" | "workspace.secondarySidebar" | "workspace.panel" | "workspace.header">; icon?: string; workspaceToolbar?: boolean; hostContextMenu?: boolean };
         };
         installedAt: string;
         grantedPermissions: string[];
+        enabled: boolean;
         runtimeAvailable: true;
       }>>;
       internalPluginsList?: () => Promise<Array<{ id: string; enabled: boolean; kind: "core" | "optional" }>>;
@@ -289,19 +293,20 @@ declare global {
       } | null>;
       pluginsInstallSelected?: (token: string) => Promise<{
         manifest: { formatVersion: 1; id: string; name: string; version: string; apiVersion: string; entrypoint: string; description: string; permissions: string[]; contributions: string[] };
-        installedAt: string; grantedPermissions: string[]; runtimeAvailable: true;
+        installedAt: string; grantedPermissions: string[]; enabled: boolean; runtimeAvailable: true;
       }>;
       pluginsCancelInstall?: (token: string) => Promise<void>;
+      pluginsSetEnabled?: (request: { id: string; enabled: boolean }) => Promise<{ restartRequired: boolean }>;
       pluginsUpdate?: (id: string) => Promise<{
         manifest: { formatVersion: 1; id: string; name: string; version: string; apiVersion: string; entrypoint: string; description: string; permissions: string[]; contributions: string[] };
-        installedAt: string; grantedPermissions: string[]; runtimeAvailable: true;
+        installedAt: string; grantedPermissions: string[]; enabled: boolean; runtimeAvailable: true;
       } | null>;
       pluginsRestart?: () => Promise<void>;
       pluginsRuntime?: (id: string) => Promise<{
         manifest: {
           id: string; name: string; version: string; description: string;
           apiVersion: string; entrypoint: string; permissions: string[]; contributions: string[]; dataImports?: string[];
-          ui?: { placement?: "workspace.tab" | "workspace.secondarySidebar" | "workspace.panel"; slots?: Array<"sidebar.navigation" | "terminal.toolbar" | "workspace.tab" | "workspace.secondarySidebar" | "workspace.panel" | "workspace.header">; workspaceToolbar?: boolean; hostContextMenu?: boolean };
+          ui?: { placement?: "workspace.tab" | "workspace.secondarySidebar" | "workspace.panel"; slots?: Array<"sidebar.navigation" | "terminal.toolbar" | "workspace.tab" | "workspace.secondarySidebar" | "workspace.panel" | "workspace.header">; icon?: string; workspaceToolbar?: boolean; hostContextMenu?: boolean };
         };
         grantedPermissions: string[];
         source: string;
@@ -336,6 +341,8 @@ declare global {
       sftpStartNativeDragOut?: (request: SftpDragOutRequest) => void;
       tmuxProbe?: (request: { hostId: string }) => Promise<{ sessions: Array<{ name: string; windowCount: number; createdAt: string; attached: boolean }> }>;
       setAppTheme?: (theme: "light" | "dark") => Promise<void>;
+      onCloseConfirmation?: (listener: (event: { count: number }) => void) => () => void;
+      respondToCloseConfirmation?: (shouldClose: boolean) => void;
       checkForUpdates?: () => Promise<void>;
       downloadUpdate?: () => Promise<void>;
       installUpdate?: () => Promise<void>;

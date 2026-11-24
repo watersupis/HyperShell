@@ -26,7 +26,9 @@ const defaultViewSlot = ${JSON.stringify((input.manifest as { ui?: { placement?:
 const allowedViewSlots = ${JSON.stringify((input.manifest as { ui?: { placement?: string; slots?: string[] } }).ui?.slots ?? [(input.manifest as { ui?: { placement?: string } }).ui?.placement ?? "workspace.tab"])};
 const pendingCalls = new Map();
 const commandHandlers = new Map();
+const sidebarHeaderActions = new Map();
 let nextCallId = 0;
+let nextHeaderRegistrationId = 0;
 let pluginDisposable;
 const send = (message) => parentWindow.postMessage({ pluginId, ...message }, "*");
 window.addEventListener("beforeunload", () => send({ type: "plugin.navigationAttempt" }), { once: true });
@@ -59,6 +61,17 @@ const registrations = {
     if (!allowedViewSlots.includes(slot)) throw new Error("Views may only contribute to slots declared in the plugin manifest");
     send({ type: "view.register", view: { id: view.id, title: view.title, slot } });
     return { dispose() { send({ type: "view.remove", id: view.id }); } };
+  },
+  registerSecondarySidebarHeader(contribution) {
+    if (launchContext.surface !== "workspace.secondarySidebar") throw new Error("Sidebar header controls require the secondary sidebar surface");
+    if (!contribution || !Array.isArray(contribution.controls) || typeof contribution.onAction !== "function") throw new Error("Invalid sidebar header contribution");
+    const registrationId = String(++nextHeaderRegistrationId);
+    for (const control of contribution.controls) sidebarHeaderActions.set(registrationId + ":" + control.id, contribution.onAction);
+    send({ type: "sidebar.header.register", registrationId, controls: contribution.controls });
+    return { dispose() {
+      for (const control of contribution.controls) sidebarHeaderActions.delete(registrationId + ":" + control.id);
+      send({ type: "sidebar.header.remove", registrationId });
+    } };
   }
 };
 window.addEventListener("message", async (event) => {
@@ -80,8 +93,13 @@ window.addEventListener("message", async (event) => {
     if (!handler) return;
     try { await handler(); send({ type: "command.completed", id: message.id }); }
     catch (error) { send({ type: "plugin.error", error: String(error) }); }
+  } else if (message.type === "sidebar.header.action") {
+    const handler = sidebarHeaderActions.get(message.registrationId + ":" + message.id);
+    if (!handler) return;
+    try { handler(message.id, typeof message.value === "string" ? message.value : undefined); }
+    catch (error) { send({ type: "plugin.error", error: String(error) }); }
   } else if (message.type === "plugin.stop") {
-    try { pluginDisposable?.dispose?.(); } finally { commandHandlers.clear(); pendingCalls.clear(); }
+    try { pluginDisposable?.dispose?.(); } finally { commandHandlers.clear(); sidebarHeaderActions.clear(); pendingCalls.clear(); }
   }
 });
 try {

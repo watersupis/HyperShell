@@ -142,10 +142,10 @@ function navigateHistory(
     : { remotePath: moved.path, remoteHistoryIndex: moved.historyIndex };
 }
 
-export function createSftpStore(sftpSessionId: string, initialRemotePath = "/"): StoreApi<SftpStoreState> {
+export function createSftpStore(sftpSessionId: string, initialRemotePath = "/", initialLocalPath = ""): StoreApi<SftpStoreState> {
   return createStore<SftpStoreState>()((set, get) => ({
     sftpSessionId,
-    localPath: "",
+    localPath: initialLocalPath,
     remotePath: initialRemotePath,
     localEntries: [],
     remoteEntries: [],
@@ -153,9 +153,9 @@ export function createSftpStore(sftpSessionId: string, initialRemotePath = "/"):
     remoteSelection: new Set<string>(),
     localSortBy: { column: "name", direction: "asc" },
     remoteSortBy: { column: "name", direction: "asc" },
-    localHistory: [],
+    localHistory: initialLocalPath ? [initialLocalPath] : [],
     remoteHistory: [initialRemotePath],
-    localHistoryIndex: -1,
+    localHistoryIndex: initialLocalPath ? 0 : -1,
     remoteHistoryIndex: 0,
     activePane: "local" as SftpPane,
     localCursorIndex: 0,
@@ -262,13 +262,13 @@ export function createSftpStore(sftpSessionId: string, initialRemotePath = "/"):
 
 const sftpStores = new Map<string, StoreApi<SftpStoreState>>();
 
-export function getSftpStore(sftpSessionId: string, initialRemotePath = "/"): StoreApi<SftpStoreState> {
+export function getSftpStore(sftpSessionId: string, initialRemotePath = "/", initialLocalPath = ""): StoreApi<SftpStoreState> {
   const existing = sftpStores.get(sftpSessionId);
   if (existing) {
     return existing;
   }
 
-  const store = createSftpStore(sftpSessionId, initialRemotePath);
+  const store = createSftpStore(sftpSessionId, initialRemotePath, initialLocalPath);
   sftpStores.set(sftpSessionId, store);
   return store;
 }

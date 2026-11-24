@@ -64,6 +64,9 @@ function PaneView({
   activeSessionId,
   launcherContent,
   workspaceActions,
+  pluginIconPaths,
+  hostColors,
+  onSetHostColor,
   onActivate,
   onCloseTab,
 }: {
@@ -73,6 +76,9 @@ function PaneView({
 
   launcherContent: ReactNode;
   workspaceActions?: ReactNode;
+  pluginIconPaths: Readonly<Record<string, string | undefined>>;
+  hostColors: Readonly<Record<string, string | null | undefined>>;
+  onSetHostColor: (hostId: string, color: string | null) => void;
   onActivate: () => void;
   onCloseTab: (sessionId: string, paneId: string) => void;
 }) {
@@ -131,6 +137,9 @@ function PaneView({
           onMoveToPane={(sessionId, paneId) => layoutStore.getState().moveTabToPane(sessionId, paneId)}
           launcherContent={launcherContent}
           rightContent={workspaceActions}
+          pluginIconPaths={pluginIconPaths}
+          hostColors={hostColors}
+          onSetHostColor={onSetHostColor}
         />
       </div>
       <div className="relative min-h-0 flex-1">
@@ -184,6 +193,9 @@ function PaneLayoutView({
   node,
   enabledInternalPluginIds,
   terminalToolbarPlugins,
+  pluginIconPaths,
+  hostColors,
+  onSetHostColor,
   panes,
   activePaneId,
   activeSessionId,
@@ -196,7 +208,10 @@ function PaneLayoutView({
 }: {
   node: PaneLayoutNode;
   enabledInternalPluginIds: ReadonlySet<string>;
-  terminalToolbarPlugins: Array<{ id: string; name: string; slots: string[]; placement: string }>;
+  terminalToolbarPlugins: Array<{ id: string; name: string; icon?: string; slots: string[]; placement: string }>;
+  pluginIconPaths: Readonly<Record<string, string | undefined>>;
+  hostColors: Readonly<Record<string, string | null | undefined>>;
+  onSetHostColor: (hostId: string, color: string | null) => void;
   panes: Pane[];
   activePaneId: string;
   activeSessionId: string | null;
@@ -207,6 +222,7 @@ function PaneLayoutView({
   onCloseTab: (sessionId: string, paneId: string) => void;
   onCloseOrphanedTab: (sessionId: string) => void;
 }) {
+  const { t } = useI18n();
   const activeSidebarPlugin = useStore(useSecondarySidebarStore, (state) => state.plugin);
   const panelIsOpen = useStore(useWorkbenchPanelStore, (state) => state.isOpen);
   const activePanelViewId = useStore(useWorkbenchPanelStore, (state) => state.activeViewId);
@@ -325,6 +341,9 @@ function PaneLayoutView({
               activeSessionId={activeSessionId}
               launcherContent={launcherContent}
               workspaceActions={pane.paneId === toolbarPaneId ? workspaceActions : null}
+              pluginIconPaths={pluginIconPaths}
+              hostColors={hostColors}
+              onSetHostColor={onSetHostColor}
               onActivate={() => onActivatePane(pane.paneId)}
               onCloseTab={onCloseTab}
             />
@@ -399,10 +418,17 @@ function PaneLayoutView({
                         session={session}
                         host={internalPluginUiHostServices}
                         openTab={openTab}
+                        getWorkspaceTabs={() => layoutStore.getState().tabs}
+                        activateTab={(sessionId: string) => {
+                          const state = layoutStore.getState();
+                          const pane = state.panes.find((item) => item.tabSessionIds.includes(sessionId));
+                          state.activateTab(sessionId, pane?.paneId);
+                        }}
                       />
                     );
                   }).concat(session.transport === "ssh" && session.hostId ? terminalToolbarPlugins
                     .map((plugin) => {
+                      const pluginTitle = t(plugin.name);
                       const pluginTabId = `plugin-tab-${plugin.id}-${session.hostId}`;
                       const isSidebarPlacement = plugin.placement === pluginUiSlots.secondarySidebar;
                       const isPanelPlacement = plugin.placement === pluginUiSlots.panel;
@@ -415,25 +441,25 @@ function PaneLayoutView({
                         <button
                           key={plugin.id}
                           type="button"
-                          aria-label={plugin.name}
+                          aria-label={pluginTitle}
                           aria-pressed={active}
-                          title={plugin.name}
+                          title={pluginTitle}
                           onClick={() => {
                             if (isSidebarPlacement) {
                               if (active) useSecondarySidebarStore.getState().closePlugin();
-                              else useSecondarySidebarStore.getState().openPlugin({ pluginId: plugin.id, hostId: session.hostId!, title: plugin.name });
+                              else useSecondarySidebarStore.getState().openPlugin({ pluginId: plugin.id, hostId: session.hostId!, title: pluginTitle });
                             } else if (isPanelPlacement) {
                               useWorkbenchPanelStore.getState().openView(pluginPanelViewId(plugin.id), { hostId: session.hostId! });
                             } else {
                               const currentLayout = layoutStore.getState();
                               const existingPane = currentLayout.panes.find((item) => item.tabSessionIds.includes(pluginTabId));
                               if (existingPane) currentLayout.activateTab(pluginTabId, existingPane.paneId);
-                              else openTab({ sessionId: pluginTabId, title: `${plugin.name} · ${session.title}`, type: "plugin", pluginId: plugin.id, hostId: session.hostId! });
+                              else openTab({ sessionId: pluginTabId, title: `${pluginTitle} · ${session.title}`, type: "plugin", pluginId: plugin.id, hostId: session.hostId! });
                             }
                           }}
                           className={`rounded p-1 transition-colors ${active ? "bg-accent/10 text-accent" : "text-text-muted hover:bg-base-700/60 hover:text-text-primary"}`}
                         >
-                          <PluginIcon pluginId={plugin.id} size={14} />
+                          <PluginIcon iconPath={plugin.icon} size={14} />
                         </button>
                       );
                     }) : [])}
@@ -499,9 +525,11 @@ function PaneLayoutView({
 interface WorkspaceProps {
   onConnectSsh: (host: string, port: number, username: string, password: string) => void;
   enabledInternalPluginIds: ReadonlySet<string>;
+  hosts: Array<{ id: string; color?: string | null }>;
+  onSetHostColor: (hostId: string, color: string | null) => void;
 }
 
-export function Workspace({ onConnectSsh, enabledInternalPluginIds }: WorkspaceProps) {
+export function Workspace({ onConnectSsh, enabledInternalPluginIds, hosts, onSetHostColor }: WorkspaceProps) {
   const { t } = useI18n();
   const tabs = useStore(layoutStore, (s) => s.tabs);
   const availableBroadcastSessions = useMemo(() => [...new Map(
@@ -512,6 +540,14 @@ export function Workspace({ onConnectSsh, enabledInternalPluginIds }: WorkspaceP
     useWorkspacePluginContributions(tabs);
   const terminalToolbarPlugins = useMemo(
     () => plugins.filter((plugin) => plugin.slots.includes(pluginUiSlots.terminalToolbar)),
+    [plugins]
+  );
+  const hostColors = useMemo(
+    () => Object.fromEntries(hosts.map((host) => [host.id, host.color ?? null])),
+    [hosts]
+  );
+  const pluginIconPaths = useMemo(
+    () => Object.fromEntries(plugins.map((plugin) => [plugin.id, plugin.icon])),
     [plugins]
   );
   const panelIsOpen = useStore(useWorkbenchPanelStore, (state) => state.isOpen);
@@ -654,7 +690,7 @@ export function Workspace({ onConnectSsh, enabledInternalPluginIds }: WorkspaceP
           title={plugin.name}
           aria-label={plugin.name}
         >
-          <PluginIcon pluginId={plugin.id} size={14} />
+          <PluginIcon iconPath={plugin.icon} size={14} />
         </button>
       ))}
       {internalPlugins.filter((plugin) => enabledInternalPluginIds.has(plugin.id) && plugin.workspaceToolbarButton).map((plugin) => {
@@ -742,6 +778,9 @@ export function Workspace({ onConnectSsh, enabledInternalPluginIds }: WorkspaceP
               node={paneLayout}
               enabledInternalPluginIds={enabledInternalPluginIds}
               terminalToolbarPlugins={terminalToolbarPlugins}
+              pluginIconPaths={pluginIconPaths}
+              hostColors={hostColors}
+              onSetHostColor={onSetHostColor}
               panes={panes}
               activePaneId={activePaneId}
               activeSessionId={activeSessionId}

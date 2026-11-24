@@ -53,6 +53,8 @@ export interface SystemApi {
   tmuxProbe(request: TmuxProbeRequest): Promise<TmuxProbeResponse>;
   // App theme
   setAppTheme(theme: "light" | "dark"): Promise<void>;
+  onCloseConfirmation(listener: (event: { count: number }) => void): () => void;
+  respondToCloseConfirmation(shouldClose: boolean): void;
 }
 
 export function createSystemApi(
@@ -125,6 +127,17 @@ export function createSystemApi(
     // App theme
     async setAppTheme(theme: "light" | "dark"): Promise<void> {
       await ipcRenderer.invoke(ipcChannels.app.setTheme, theme);
+    },
+    onCloseConfirmation: createSubscription(
+      ipcRenderer,
+      logger,
+      ipcChannels.app.closeConfirmation,
+      "onCloseConfirmation",
+      "app close confirmation",
+      z.object({ count: z.number().int().positive() })
+    ),
+    respondToCloseConfirmation(shouldClose: boolean): void {
+      ipcRenderer.send(ipcChannels.app.closeConfirmationResponse, shouldClose);
     },
   };
 }

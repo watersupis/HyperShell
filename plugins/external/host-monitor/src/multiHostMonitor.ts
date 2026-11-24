@@ -1,16 +1,19 @@
 import type { HyperShellPlugin } from "@hypershell/plugin-api";
 
-type Session = { id: string; hostId: string; hostName: string };
+type Session = { id?: string; hostId: string; hostName: string };
 type Sample = Record<string, number>;
 type MetricKey = "cpuPercent" | "memoryPercent" | "diskPercent" | "networkRxBytes";
 type MetricRefs = { value: HTMLElement; detail: HTMLElement; fill: HTMLElement };
 type HostCard = {
   session: Session;
+  monitoring: boolean;
   root: HTMLElement;
   status: HTMLElement;
   metrics: Map<MetricKey, MetricRefs>;
   diskDetails: HTMLElement;
   diskLoaded: boolean;
+  summary: HTMLElement;
+  summaryValues: Map<string, HTMLElement>;
 };
 
 function element<K extends keyof HTMLElementTagNameMap>(tag: K, text?: string): HTMLElementTagNameMap[K] {
@@ -25,30 +28,37 @@ export const plugin: HyperShellPlugin = {
     const label = (english: string, translated: string) => chinese ? translated : english;
     const root = element("main");
     root.className = "monitor";
+    const contextualHostId = context.launchContext?.hostId;
+    const contextual = context.launchContext?.surface === "workspace.secondarySidebar";
+    if (contextual) root.classList.add("contextual");
     const style = element("style");
     style.textContent = `
-      *{box-sizing:border-box}[hidden]{display:none!important}.monitor{display:grid;gap:12px;width:100%;margin:0;color:var(--plugin-text);font:12px/1.45 system-ui,sans-serif}
-      .heading,.host-heading{display:flex;align-items:center;justify-content:space-between;gap:8px}.heading h1{margin:0;font-size:16px;font-weight:650}.subtle{color:var(--plugin-muted);font-size:11px}
-      .controls{display:grid;grid-template-columns:minmax(180px,1fr) auto auto;gap:7px;align-items:center}.controls.contextual select:first-child,.controls.contextual button:first-of-type{display:none}.controls select,.controls button,.host-heading button{min-height:34px;border:1px solid var(--plugin-border);border-radius:5px;background:var(--plugin-panel);color:var(--plugin-text);padding:6px 9px;font:inherit}.controls button,.host-heading button{cursor:pointer;white-space:nowrap}.controls button:hover:not(:disabled),.host-heading button:hover{background:var(--plugin-raised)}.controls button:disabled{opacity:.55;cursor:default}.controls select{width:100%;min-width:0}
-      .views{display:flex;gap:3px;padding:3px;border-radius:6px;background:var(--plugin-raised)}.views button{min-height:30px;border:1px solid transparent;border-radius:4px;background:transparent;color:var(--plugin-muted);padding:5px 12px;font:inherit;cursor:pointer}.views button[aria-selected="true"]{border-color:var(--plugin-border);background:var(--plugin-panel);color:var(--plugin-text)}
-      .host-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,360px),1fr));gap:10px;align-items:start}.host-card{display:grid;gap:9px;min-width:0;padding:11px;border:1px solid var(--plugin-border);border-radius:7px;background:var(--plugin-panel)}.host-heading strong{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px}.host-heading button{min-height:28px;padding:3px 8px;color:var(--plugin-muted)}.host-status{min-height:14px;color:var(--plugin-muted);font-size:10px;overflow-wrap:anywhere}.host-status[data-error="true"]{color:var(--plugin-danger)}
-      .metrics{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}.metric{display:grid;gap:5px;min-width:0;min-height:102px;padding:9px;border:1px solid var(--plugin-border);border-radius:5px;background:var(--plugin-raised)}.metric-head{display:flex;justify-content:space-between;align-items:baseline;gap:6px}.metric-name{color:var(--metric-color);font-size:10px}.metric-value{font-size:18px;font-weight:650;font-variant-numeric:tabular-nums;white-space:nowrap;color:var(--metric-color)}.metric-detail{min-height:14px;color:var(--plugin-muted);font-size:10px;overflow-wrap:anywhere}.track{height:4px;margin-top:auto;border-radius:4px;background:var(--plugin-border);overflow:hidden}.fill{height:100%;width:0;border-radius:inherit;background:var(--metric-color);transition:width .2s}.disk-panel{overflow:hidden;border:1px solid var(--plugin-border);border-radius:5px}.disk-panel summary{cursor:pointer;padding:7px 9px;background:var(--plugin-raised);font-size:10px;font-weight:600}.disk-details{display:grid;gap:7px;padding:8px}.disk-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:5px;font-size:10px}.disk-track{grid-column:1/-1;height:4px;border-radius:4px;background:var(--plugin-raised);overflow:hidden}.disk-track span{display:block;height:100%;background:#0d9488}.empty{padding:28px 12px;border:1px dashed var(--plugin-border);border-radius:6px;color:var(--plugin-muted);text-align:center}
-      @media(max-width:520px){.controls{grid-template-columns:minmax(0,1fr) auto}.controls select{grid-column:1/-1}.heading{align-items:flex-start}.metric{min-height:92px;padding:7px}.metric-value{font-size:16px}}
+      *{box-sizing:border-box}[hidden]{display:none!important}.monitor{display:grid;align-content:start;gap:12px;width:100%;height:100%;min-height:0;margin:0;color:var(--plugin-text);font:12px/1.45 system-ui,sans-serif}
+      .heading,.host-heading{display:flex;align-items:center;justify-content:space-between;gap:8px}.heading{min-height:36px}.heading h1{margin:0;font-size:16px;font-weight:650}.subtle{color:var(--plugin-muted);font-size:11px}
+      .controls{display:flex;justify-content:flex-end;gap:7px;align-items:center}.controls select,.controls button,.host-heading button,.heading button{min-height:34px;border:1px solid var(--plugin-border);border-radius:5px;background:var(--plugin-panel);color:var(--plugin-text);padding:6px 9px;font:inherit}.controls button,.host-heading button,.heading button{cursor:pointer;white-space:nowrap}.controls button:hover:not(:disabled),.host-heading button:hover,.heading button:hover{background:var(--plugin-raised)}.controls button:disabled{opacity:.55;cursor:default}.controls select{min-width:98px}.controls .pause-button{display:grid;width:34px;min-width:34px;height:34px;place-items:center;padding:0}.pause-button svg{width:15px;height:15px}
+      .search{width:100%;min-width:0;min-height:36px;padding:7px 10px;border:1px solid var(--plugin-border);border-radius:6px;background:var(--plugin-panel);color:var(--plugin-text);font:inherit}.views{display:flex;gap:3px;padding:3px;border-radius:6px;background:var(--plugin-raised)}.views button{flex:1;min-height:30px;border:1px solid transparent;border-radius:4px;background:transparent;color:var(--plugin-muted);padding:5px 12px;font:inherit;cursor:pointer}.views button[aria-selected="true"]{border-color:var(--plugin-border);background:var(--plugin-panel);color:var(--plugin-text)}
+      .list-header{display:grid;grid-template-columns:minmax(160px,220px) minmax(0,1fr);gap:14px;padding:8px;color:var(--plugin-muted);font-size:10px}.host-grid{display:grid;gap:0;min-width:0;align-content:start;border-top:1px solid var(--plugin-border)}.host-card{display:grid;grid-template-columns:minmax(160px,220px) minmax(0,1fr);align-items:center;gap:14px;min-width:0;padding:12px 8px;border-bottom:1px solid var(--plugin-border)}.host-heading{justify-content:flex-start;min-width:0}.host-heading strong{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px}.host-heading button{display:inline-flex}.host-status{grid-column:2;color:var(--plugin-muted);font-size:10px;overflow-wrap:anywhere}.host-status[data-error="true"]{color:var(--plugin-danger)}
+      .metrics{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}.metric{display:grid;gap:5px;min-width:0;padding:0;background:transparent}.metric-head{display:flex;flex-direction:column;gap:2px;min-width:0}.metric-name{overflow:hidden;color:var(--plugin-muted);font-size:10px;text-overflow:ellipsis;white-space:nowrap}.metric-value{font-size:15px;font-weight:650;font-variant-numeric:tabular-nums;white-space:nowrap;color:var(--metric-color)}.metric-detail{min-height:12px;color:var(--plugin-muted);font-size:9px;overflow-wrap:anywhere}.track{height:4px;margin-top:2px;border-radius:4px;background:var(--plugin-border);overflow:hidden}.fill{height:100%;width:0;border-radius:inherit;background:var(--metric-color);transition:width .2s}.summary{display:none}.disk-panel{display:none;overflow:hidden;border:1px solid var(--plugin-border);border-radius:5px}.disk-panel summary{cursor:pointer;padding:7px 9px;background:var(--plugin-raised);font-size:10px;font-weight:600}.disk-details{display:grid;gap:7px;padding:8px}.disk-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:5px;font-size:10px}.disk-track{grid-column:1/-1;height:4px;border-radius:4px;background:var(--plugin-raised);overflow:hidden}.disk-track span{display:block;height:100%;background:#0d9488}.empty{padding:28px 12px;border:1px dashed var(--plugin-border);border-radius:6px;color:var(--plugin-muted);text-align:center}
+      .contextual{gap:8px;overflow-y:auto;padding:0 1px 8px}.contextual .heading,.contextual .controls{display:none}.contextual .subtle{display:none}.contextual .search{display:none}.contextual .host-grid{border:0}.contextual .host-card{grid-template-columns:minmax(0,1fr);gap:8px;padding:0;border:0}.contextual .host-heading{padding:8px;border:1px solid var(--plugin-border);border-radius:6px;background:var(--plugin-panel)}.contextual .host-heading strong{font-size:12px}.contextual .metrics{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.contextual .metric{min-height:106px;padding:9px;border:1px solid var(--plugin-border);border-radius:6px;background:var(--plugin-panel)}.contextual .metric-head{flex-direction:row;justify-content:space-between;align-items:baseline}.contextual .metric-name{color:var(--metric-color)}.contextual .metric-value{font-size:18px}.contextual .metric-detail{font-size:10px}.contextual .track{margin-top:auto}.contextual .summary{display:grid;gap:7px;padding:9px;border:1px solid var(--plugin-border);border-radius:6px;background:var(--plugin-panel)}.summary-row{display:flex;justify-content:space-between;gap:8px;color:var(--plugin-muted);font-size:10px}.summary-row strong{color:var(--plugin-text);font-variant-numeric:tabular-nums;text-align:right}.contextual .disk-panel{display:block}.contextual .host-status{grid-column:auto;min-height:12px}
+      @media(max-width:620px){.host-card{grid-template-columns:minmax(100px,130px) minmax(0,1fr);gap:8px;padding:10px 2px}.metrics{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.host-status{grid-column:1/-1}.metric:nth-child(n+3){display:none}.contextual .metric:nth-child(n+3){display:grid}}
     `;
     document.head.append(style);
     document.body.replaceChildren(root);
 
     const heading = element("div");
     heading.className = "heading";
-    heading.append(element("h1", label("Host Monitor", "主机监控")), element("span", label("Live metrics", "实时监控")));
+    heading.append(element("h1", label("Host Monitor", "主机监控")));
+    const addHostButton = element("button", label("Add host", "新增主机"));
+    addHostButton.type = "button";
+    heading.append(addHostButton, element("span", label("Live metrics", "实时监控")));
     heading.lastElementChild!.className = "subtle";
     const controls = element("div");
     controls.className = "controls";
-    const contextualHostId = context.launchContext?.hostId;
-    if (contextualHostId) controls.classList.add("contextual");
-    const hostSelect = document.createElement("select");
-    hostSelect.setAttribute("aria-label", label("Add connected host", "添加已连接主机"));
-    const addButton = element("button", label("Add host", "添加主机"));
+    const search = document.createElement("input");
+    search.className = "search";
+    search.type = "search";
+    search.placeholder = label("Search hosts, addresses or labels", "搜索主机、地址或标签");
+    search.setAttribute("aria-label", search.placeholder);
     const intervalSelect = document.createElement("select");
     intervalSelect.setAttribute("aria-label", label("Refresh interval", "刷新间隔"));
     for (const seconds of [2, 5, 10]) {
@@ -57,9 +67,13 @@ export const plugin: HyperShellPlugin = {
       intervalSelect.append(option);
     }
     intervalSelect.value = "5";
-    const pauseButton = element("button", label("Pause", "暂停"));
+    const pauseButton = element("button");
+    pauseButton.className = "pause-button";
     pauseButton.setAttribute("aria-label", label("Pause updates", "暂停刷新"));
-    controls.append(hostSelect, addButton, intervalSelect, pauseButton);
+    pauseButton.title = label("Pause updates", "暂停刷新");
+    pauseButton.setAttribute("aria-pressed", "false");
+    pauseButton.innerHTML = '<svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M5 3.5v9m6-9v9" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>';
+    controls.append(intervalSelect, pauseButton);
 
     const views = element("div");
     views.className = "views";
@@ -77,13 +91,15 @@ export const plugin: HyperShellPlugin = {
     let paused = false;
     let timer: ReturnType<typeof setInterval> | undefined;
 
-    const empty = element("div", contextualHostId
-      ? label("No active session for this host.", "该主机当前没有活动会话。")
-      : label("Add one or more connected hosts to monitor.", "添加一个或多个已连接主机开始监控。"));
+    const empty = element("div", label("No hosts added to monitoring.", "尚未添加要监控的主机。"));
     empty.className = "empty";
+    const listHeader = element("div");
+    listHeader.className = "list-header";
+    listHeader.append(element("span", label("Host", "主机")), element("span", label("Resource metrics", "资源指标")));
+    listHeader.hidden = contextual;
     const grid = element("div");
     grid.className = "host-grid";
-    root.append(heading, controls, views, empty, grid);
+    root.append(heading, search, controls, views, listHeader, empty, grid);
 
     const definitions: Array<{ key: MetricKey; title: string; zh: string; color: string; group: string }> = [
       { key: "cpuPercent", title: "CPU", zh: "处理器", color: "#0d9488", group: "overview" },
@@ -96,10 +112,12 @@ export const plugin: HyperShellPlugin = {
       for (const card of cards.values()) {
         for (const [key, refs] of card.metrics) {
           const definition = definitions.find((item) => item.key === key)!;
-          refs.value.closest(".metric")!.toggleAttribute("hidden", activeView !== "overview" && definition.group !== activeView);
+          const showOverviewMetric = activeView === "overview" && (contextual || key !== "networkRxBytes");
+          const hidden = activeView === "overview" ? !showOverviewMetric : definition.group !== activeView;
+          refs.value.closest(".metric")!.toggleAttribute("hidden", hidden);
         }
         const disk = card.root.querySelector<HTMLDetailsElement>(".disk-panel")!;
-        disk.hidden = activeView !== "disk";
+        disk.hidden = contextual ? false : activeView !== "disk";
         if (activeView === "disk" && disk.open) void loadDiskDetails(card);
       }
     }
@@ -111,6 +129,18 @@ export const plugin: HyperShellPlugin = {
       hostHeading.className = "host-heading";
       const hostName = element("strong", session.hostName);
       hostName.title = session.hostName;
+      const monitorButton = element("button", label("Start monitoring", "开始监控"));
+      monitorButton.className = "monitor-button";
+      monitorButton.type = "button";
+      monitorButton.disabled = !session.id;
+      monitorButton.title = session.id ? "" : label("Connect to this host first", "请先连接此主机");
+      let hostCard: HostCard;
+      monitorButton.onclick = () => {
+        hostCard.monitoring = !hostCard.monitoring;
+        monitorButton.textContent = label(hostCard.monitoring ? "Stop monitoring" : "Start monitoring", hostCard.monitoring ? "停止监控" : "开始监控");
+        if (hostCard.monitoring) void refreshCard(hostCard);
+        else hostCard.status.textContent = label("Monitoring stopped.", "监控已停止。");
+      };
       const removeButton = element("button", label("Remove", "移除"));
       removeButton.setAttribute("aria-label", `${label("Remove", "移除")} ${session.hostName}`);
       removeButton.onclick = () => {
@@ -118,9 +148,8 @@ export const plugin: HyperShellPlugin = {
         previousNetwork.delete(session.hostId);
         cardRoot.remove();
         empty.hidden = cards.size > 0;
-        updateHostOptions();
       };
-      hostHeading.append(hostName, removeButton);
+      hostHeading.append(hostName, monitorButton, removeButton);
       const status = element("div", label("Waiting for metrics…", "等待性能数据…"));
       status.className = "host-status";
       const metrics = element("div");
@@ -151,13 +180,30 @@ export const plugin: HyperShellPlugin = {
       }
       const diskPanel = element("details");
       diskPanel.className = "disk-panel";
+      diskPanel.open = contextual;
       diskPanel.append(element("summary", label("Disk partitions", "磁盘分区")));
       const diskDetails = element("div");
       diskDetails.className = "disk-details";
       diskPanel.append(diskDetails);
       diskPanel.ontoggle = () => { if (diskPanel.open) void loadDiskDetails(hostCard); };
-      cardRoot.append(hostHeading, status, metrics, diskPanel);
-      const hostCard: HostCard = { session, root: cardRoot, status, metrics: metricRefs, diskDetails, diskLoaded: false };
+      const summary = element("section");
+      summary.className = "summary";
+      const summaryValues = new Map<string, HTMLElement>();
+      for (const [key, title] of [
+        ["memory", label("Available memory", "可用内存")],
+        ["load", label("Load average", "系统负载")],
+        ["uptime", label("Uptime", "运行时长")],
+      ]) {
+        const row = element("div");
+        row.className = "summary-row";
+        row.append(element("span", title));
+        const value = element("strong", "—");
+        row.append(value);
+        summary.append(row);
+        summaryValues.set(key, value);
+      }
+      cardRoot.append(hostHeading, status, metrics, summary, diskPanel);
+      hostCard = { session, monitoring: false, root: cardRoot, status, metrics: metricRefs, diskDetails, diskLoaded: false, summary, summaryValues };
       return hostCard;
     }
 
@@ -165,6 +211,7 @@ export const plugin: HyperShellPlugin = {
       if (card.diskLoaded) return;
       card.diskLoaded = true;
       try {
+        if (!card.session.id) return;
         const raw = await context.host.systems.inspect(card.session.id, "disk-details");
         card.diskDetails.replaceChildren();
         for (const line of raw.split(/\r?\n/).filter(Boolean)) {
@@ -188,7 +235,7 @@ export const plugin: HyperShellPlugin = {
     }
 
     async function refreshCard(card: HostCard) {
-      if (sampling.has(card.session.hostId)) return;
+      if (!card.monitoring || !card.session.id || sampling.has(card.session.hostId)) return;
       sampling.add(card.session.hostId);
       card.status.removeAttribute("data-error");
       try {
@@ -200,6 +247,9 @@ export const plugin: HyperShellPlugin = {
         const rxRate = previous ? Math.max(0, sample.networkRxBytes - previous.rx) / elapsed : 0;
         const txRate = previous ? Math.max(0, sample.networkTxBytes - previous.tx) / elapsed : 0;
         previousNetwork.set(card.session.hostId, { rx: sample.networkRxBytes, tx: sample.networkTxBytes, at: now });
+        card.summaryValues.get("memory")!.textContent = formatBytes((sample.memoryAvailableKb ?? 0) * 1024);
+        card.summaryValues.get("load")!.textContent = `${sample.load1 ?? "—"}`;
+        card.summaryValues.get("uptime")!.textContent = formatDuration(sample.uptimeSeconds ?? 0);
         for (const [key, refs] of card.metrics) {
           if (key === "cpuPercent") {
             const value = Math.max(0, sample.cpuPercent ?? 0);
@@ -233,26 +283,6 @@ export const plugin: HyperShellPlugin = {
       }
     }
 
-    function updateHostOptions() {
-      const previousId = hostSelect.value;
-      hostSelect.replaceChildren();
-      const available = sessions.filter((session) => !cards.has(session.hostId));
-      const placeholder = element("option", available.length
-        ? label("Select a connected host…", "选择已连接主机…")
-        : label("No additional connected hosts", "没有其它已连接主机"));
-      placeholder.value = "";
-      placeholder.disabled = true;
-      placeholder.selected = true;
-      hostSelect.append(placeholder);
-      for (const session of available) {
-        const option = element("option", session.hostName);
-        option.value = session.hostId;
-        hostSelect.append(option);
-      }
-      if (available.some((session) => session.hostId === previousId)) hostSelect.value = previousId;
-      addButton.disabled = available.length === 0;
-    }
-
     async function loadSessions() {
       const active = await context.host.sessions.active() as Session[];
       const byHost = new Map<string, Session>();
@@ -270,16 +300,64 @@ export const plugin: HyperShellPlugin = {
         const current = byHost.get(hostId);
         if (current) card.session = current;
         else {
+          card.session = { ...card.session, id: undefined };
+          card.root.querySelector<HTMLButtonElement>(".monitor-button")!.disabled = true;
           card.status.dataset.error = "true";
-          card.status.textContent = label("No active session for this host.", "该主机当前没有活动会话。重新连接后请移除并重新添加。 ");
+          card.status.textContent = label("Connect to this host before starting monitoring.", "请先连接此主机，再开始监控。");
+        }
+        if (current) {
+          card.root.querySelector<HTMLButtonElement>(".monitor-button")!.disabled = false;
+          if (!card.monitoring) card.status.textContent = label("Ready to monitor.", "已就绪，可开始监控。");
         }
       }
-      updateHostOptions();
+      const query = search.value.trim().toLowerCase();
+      for (const card of cards.values()) {
+        card.root.hidden = !contextualHostId && Boolean(query) && !card.session.hostName.toLowerCase().includes(query);
+      }
     }
+
+    async function addHost(host: { id: string; name: string }) {
+      if (cards.has(host.id)) return;
+      const session = sessions.find((item) => item.hostId === host.id);
+      const card = createCard(session ?? { hostId: host.id, hostName: host.name });
+      cards.set(host.id, card);
+      grid.append(card.root);
+      empty.hidden = cards.size > 0;
+      await loadSessions();
+    }
+
+    async function showAddHostDialog() {
+      const hosts = await context.host.hosts.list();
+      const dialog = element("dialog");
+      dialog.style.cssText = "max-width:min(420px,calc(100vw - 32px));width:100%;max-height:70vh;border:1px solid var(--plugin-border);border-radius:6px;background:var(--plugin-panel);color:var(--plugin-text);padding:16px";
+      const title = element("h2", label("Add hosts to monitor", "新增监控主机"));
+      title.style.cssText = "margin:0 0 12px;font-size:14px";
+      const hostList = element("div");
+      hostList.style.cssText = "display:grid;gap:6px;max-height:50vh;overflow:auto";
+      const available = hosts.filter((host) => !cards.has(host.id));
+      if (!available.length) hostList.append(element("p", label("All saved hosts have been added.", "所有已保存的主机均已添加。")));
+      for (const host of available) {
+        const button = element("button", host.name);
+        button.type = "button";
+        button.style.cssText = "text-align:left;padding:8px;border:1px solid var(--plugin-border);border-radius:4px;background:transparent;color:inherit;cursor:pointer";
+        button.onclick = () => { dialog.close(); dialog.remove(); void addHost(host); };
+        hostList.append(button);
+      }
+      const close = element("button", label("Close", "关闭"));
+      close.type = "button";
+      close.style.cssText = "margin-top:12px;padding:6px 10px;border:1px solid var(--plugin-border);border-radius:4px;background:transparent;color:inherit;cursor:pointer";
+      close.onclick = () => { dialog.close(); dialog.remove(); };
+      dialog.append(title, hostList, close);
+      dialog.onclose = () => dialog.remove();
+      document.body.append(dialog);
+      dialog.showModal();
+    }
+
+    addHostButton.onclick = () => { void showAddHostDialog(); };
 
     async function refresh() {
       await loadSessions();
-      await Promise.all([...cards.values()].map((card) => refreshCard(card)));
+      await Promise.all([...cards.values()].filter((card) => card.monitoring).map((card) => refreshCard(card)));
       empty.hidden = cards.size > 0;
     }
 
@@ -288,23 +366,62 @@ export const plugin: HyperShellPlugin = {
       timer = paused ? undefined : setInterval(() => void refresh(), Number(intervalSelect.value) * 1000);
     }
 
-    addButton.onclick = () => {
-      const session = sessions.find((item) => item.hostId === hostSelect.value);
-      if (!session || cards.has(session.hostId)) return;
-      const card = createCard(session);
-      cards.set(session.hostId, card);
-      grid.append(card.root);
-      empty.hidden = true;
-      updateHostOptions();
-      void refreshCard(card);
+    let headerRegistration: { dispose(): void } | undefined;
+    function publishSidebarHeader() {
+      if (!contextual) return;
+      headerRegistration?.dispose();
+      headerRegistration = context.registrations.registerSecondarySidebarHeader({
+        controls: [
+          {
+            type: "select",
+            id: "refresh-interval",
+            label: label("Refresh interval", "刷新间隔"),
+            value: intervalSelect.value,
+            options: [2, 5, 10].map((seconds) => ({ value: String(seconds), label: `${seconds} ${label("sec", "秒")}` })),
+          },
+          {
+            type: "icon-button",
+            id: "pause-updates",
+            label: label(paused ? "Resume updates" : "Pause updates", paused ? "继续刷新" : "暂停刷新"),
+            icon: paused ? "play" : "pause",
+            pressed: paused,
+          },
+        ],
+        onAction(id, value) {
+          if (id === "refresh-interval" && ["2", "5", "10"].includes(value ?? "")) {
+            intervalSelect.value = value!;
+            restartTimer();
+            publishSidebarHeader();
+          } else if (id === "pause-updates") {
+            pauseButton.click();
+          }
+        },
+      });
+    }
+
+    search.oninput = () => {
+      const query = search.value.trim().toLowerCase();
+      for (const card of cards.values()) {
+        card.root.hidden = Boolean(query) && !card.session.hostName.toLowerCase().includes(query);
+      }
     };
-    intervalSelect.onchange = restartTimer;
+    intervalSelect.onchange = () => {
+      restartTimer();
+      publishSidebarHeader();
+    };
     pauseButton.onclick = () => {
       paused = !paused;
-      pauseButton.textContent = label(paused ? "Resume" : "Pause", paused ? "继续" : "暂停");
-      pauseButton.setAttribute("aria-label", label(paused ? "Resume updates" : "Pause updates", paused ? "继续刷新" : "暂停刷新"));
+      const actionLabel = label(paused ? "Resume updates" : "Pause updates", paused ? "继续刷新" : "暂停刷新");
+      pauseButton.setAttribute("aria-label", actionLabel);
+      pauseButton.title = actionLabel;
+      pauseButton.setAttribute("aria-pressed", String(paused));
+      pauseButton.innerHTML = paused
+        ? '<svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="m5 3.5 7 4.5-7 4.5z" fill="currentColor"/></svg>'
+        : '<svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M5 3.5v9m6-9v9" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>';
       restartTimer();
+      publishSidebarHeader();
     };
+    publishSidebarHeader();
     for (const view of viewNames) {
       const button = element("button", label(view.en, view.zh));
       button.setAttribute("role", "tab");
@@ -330,6 +447,7 @@ export const plugin: HyperShellPlugin = {
     return {
       dispose() {
         if (timer) clearInterval(timer);
+        headerRegistration?.dispose();
         view.dispose();
         style.remove();
         root.remove();

@@ -1,6 +1,8 @@
 import { execFile } from "node:child_process";
+import { mkdirSync, rmSync } from "node:fs";
+import path from "node:path";
 import { promisify } from "node:util";
-import type { OpenSessionRequest, TransportHandle } from "@hypershell/session-core";
+import { sshDebugLogPath, type OpenSessionRequest, type TransportHandle } from "@hypershell/session-core";
 import type { ExecCommandOptions, OpenSessionInput, SessionCommandExecutor } from "@hypershell/session-core";
 import { ENV_VAR_NAME_REGEX } from "@hypershell/shared";
 import { buildSshPtyCommand, type SshConnectionProfile, type SshPtyCommand } from "@hypershell/session-core";
@@ -119,6 +121,9 @@ export function createSshPtyTransport(
 
 export function createSshSessionTransport(request: OpenSessionRequest, spawnPty: PtySpawn): SshPtyTransport {
   const options = request.sshOptions ?? { hostname: request.profileId };
+  const debugLogPath = sshDebugLogPath(request.sessionId);
+  mkdirSync(path.dirname(debugLogPath), { recursive: true, mode: 0o700 });
+  rmSync(debugLogPath, { force: true });
   return createSshPtyTransport(request, {
     hostname: options.hostname,
     username: options.username,
@@ -127,6 +132,7 @@ export function createSshSessionTransport(request: OpenSessionRequest, spawnPty:
     password: options.password,
     proxyJump: options.proxyJump,
     keepAliveSeconds: options.keepAliveSeconds,
+    extraArgs: ["-o", "LogLevel=DEBUG1", "-v", "-E", debugLogPath],
     envVars: options.envVars,
   }, { spawnPty });
 }
@@ -149,13 +155,20 @@ export const executeSshSessionCommand: SessionCommandExecutor = async (
     proxyJump: connection.proxyJump,
     keepAliveSeconds: connection.keepAliveSeconds,
     requestTty: false,
-    extraArgs: ["-o", "BatchMode=yes"],
+    extraArgs: ["-o", "BatchMode=yes", ...(options.onStderr ? ["-vvv"] : [])],
   });
   ssh.args.push(command);
 
-  const { stdout } = await execFileAsync(ssh.command, ssh.args, {
-    timeout: options.timeoutMs ?? 10_000,
-    windowsHide: true,
-  });
-  return stdout;
+  try {
+    const { stdout, stderr } = await execFileAsync(ssh.command, ssh.args, {
+      timeout: options.timeoutMs ?? 10_000,
+      windowsHide: true,
+    });
+    options.onStderr?.(stderr);
+    return stdout;
+  } catch (error) {
+    const stderr = (error as NodeJS.ErrnoException & { stderr?: string }).stderr;
+    if (stderr) options.onStderr?.(stderr);
+    throw error;
+  }
 };

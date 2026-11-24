@@ -36,6 +36,12 @@ describe("plugin manifest schema", () => {
     expect(pluginManifestSchema.parse(manifest)).toEqual(manifest);
   });
 
+  it("accepts a plugin-owned SVG path and rejects markup in the icon field", () => {
+    const manifest = { ...validManifest, ui: { icon: "M2 12h3l2-8 4 16 2-8h5" } };
+    expect(pluginManifestSchema.parse(manifest)).toEqual(manifest);
+    expect(pluginManifestSchema.safeParse({ ...validManifest, ui: { icon: "<svg />" } }).success).toBe(false);
+  });
+
   it.each(["../index.js", "/dist/index.js", "dist\\index.js"])("rejects unsafe entrypoint %s", (entrypoint) => {
     expect(pluginManifestSchema.safeParse({ ...validManifest, entrypoint }).success).toBe(false);
   });

@@ -14,6 +14,8 @@ export const sshUiContribution: PluginUiContribution = {
   getHostActions: ({ host }) => [{
     id: "ssh.lastConnected",
     label: "Last connected",
+    group: "connection",
+    icon: "M12 3a9 9 0 1 0 9 9 M12 7v5l3 2",
     disabled: true,
     resolveLabel: async (target) => {
       const records = connectionHistoryRecordArraySchema.parse(await host.pluginMain.invoke(
@@ -30,6 +32,8 @@ export const sshUiContribution: PluginUiContribution = {
   }, {
     id: "ssh.connectionHistory",
     label: "Connection History",
+    group: "connection",
+    icon: "M3 4v6h6 M3 10a9 9 0 1 1 1 8 M12 7v5l3 2",
     execute: (target) => connectionHistoryStore.getState().open(target),
   }],
   prepareHostConnection: (connection, { host }) =>

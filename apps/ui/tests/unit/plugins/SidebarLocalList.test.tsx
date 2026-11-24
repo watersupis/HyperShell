@@ -33,6 +33,7 @@ function renderList(onConnect: (profile: LocalProfileRecord) => void) {
       onToggleHidden={vi.fn()}
       onNew={vi.fn()}
       onEdit={vi.fn()}
+      translate={(key) => key}
     />
   );
 }

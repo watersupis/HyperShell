@@ -24,6 +24,7 @@ export const hostChannels = {
   importSshManager: "hosts:import-ssh-manager",
   setStatusTargets: "hosts:set-status-targets",
   status: "hosts:status",
+  getConnectionInfo: "hosts:get-connection-info",
 } as const;
 
 export const settingsChannels = {
@@ -111,6 +112,7 @@ export const fsChannels = {
   showSaveDialog: "fs:show-save-dialog",
   showOpenDialog: "fs:show-open-dialog",
   openItem: "fs:open-item",
+  openTerminalDirectory: "fs:open-terminal-directory",
   showInFolder: "fs:show-in-folder",
   trash: "fs:trash",
   rename: "fs:rename",
@@ -151,6 +153,7 @@ export const pluginChannels = {
   cancelInstall: "plugins:cancel-install",
   update: "plugins:update",
   restart: "plugins:restart",
+  setEnabled: "plugins:set-enabled",
   setPermissions: "plugins:set-permissions",
   uninstall: "plugins:uninstall",
   runtime: "plugins:runtime",
@@ -198,6 +201,8 @@ export const tmuxChannels = {
 
 export const appChannels = {
   setTheme: "app:set-theme",
+  closeConfirmation: "app:close-confirmation",
+  closeConfirmationResponse: "app:close-confirmation-response",
 } as const;
 
 export const updateChannels = {

@@ -1,7 +1,8 @@
-import { lazy, Suspense, useState, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useState, type ReactNode } from "react";
 import { motion } from "framer-motion";
 import { useStore } from "zustand";
 import { toast } from "sonner";
+import { getShell } from "../shared/shell";
 import { ActivityBar } from "../activity-bar/ActivityBar";
 import type { WorkspaceLaunchTarget, WorkspacePreset } from "./WorkspaceCreator";
 import { useI18n } from "../shared/i18n";
@@ -10,7 +11,10 @@ import { SecondarySidebar } from "../secondary-sidebar/SecondarySidebar";
 import { useSecondarySidebarLayoutStore } from "../secondary-sidebar/secondarySidebarStore";
 import { Modal } from "../shared/Modal";
 import { ConfirmDialog } from "../shared/ConfirmDialog";
-import { getShell } from "../shared/shell";
+import { IconButton } from "../shared/ui/IconButton";
+import { settingsStore } from "./settings/settingsStore";
+import { appThemeVariant, DEFAULT_DARK_THEME, DEFAULT_LIGHT_THEME, resolveAppTheme } from "./settings/appThemes";
+import { useUpdateStore } from "./updates/updateStore";
 
 const PluginManager = lazy(() => import("../plugin-runtime/PluginManager").then((module) => ({ default: module.PluginManager })));
 
@@ -41,15 +45,44 @@ export function AppShell({
 }: AppShellProps) {
   const [pluginsOpen, setPluginsOpen] = useState(false);
   const [pluginRestartPending, setPluginRestartPending] = useState(false);
-  const [pluginCloseConfirmation, setPluginCloseConfirmation] = useState(false);
+  const [restartPromptOpen, setRestartPromptOpen] = useState(false);
+  const [closeConfirmationCount, setCloseConfirmationCount] = useState<number | null>(null);
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const { t } = useI18n();
+
+  useEffect(() => getShell().onCloseConfirmation((event) => {
+    setCloseConfirmationCount(event.count);
+  }), []);
+
+  const respondToCloseConfirmation = (shouldClose: boolean) => {
+    setCloseConfirmationCount(null);
+    getShell().respondToCloseConfirmation(shouldClose);
+  };
+  const appTheme = useStore(settingsStore, (state) => state.settings.appearance.appTheme);
+  const updateAppearance = useStore(settingsStore, (state) => state.updateAppearance);
+  const openGithubRepository = useUpdateStore((state) => state.openRelease);
   const panelWidth = useStore(useSecondarySidebarLayoutStore, (state) => state.width);
   const setPanelWidth = useStore(useSecondarySidebarLayoutStore, (state) => state.setWidth);
   const togglePluginManager = () => setPluginsOpen((open) => !open);
   const requestPluginManagerClose = () => {
-    if (pluginRestartPending) setPluginCloseConfirmation(true);
-    else setPluginsOpen(false);
+    setPluginsOpen(false);
+    if (pluginRestartPending) setRestartPromptOpen(true);
+  };
+  const confirmPluginRestart = async () => {
+    setRestartPromptOpen(false);
+    try {
+      await getShell().pluginsRestart();
+      setPluginRestartPending(false);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : t("Restart failed"));
+    }
+  };
+  const currentThemeVariant = appTheme === "system"
+    ? document.documentElement.dataset.variant ?? "dark"
+    : appThemeVariant(resolveAppTheme(appTheme, true));
+  const targetTheme = currentThemeVariant === "dark" ? "light" : "dark";
+  const toggleAppTheme = () => {
+    void updateAppearance({ appTheme: targetTheme === "light" ? DEFAULT_LIGHT_THEME : DEFAULT_DARK_THEME });
   };
 
   return (
@@ -62,6 +95,35 @@ export function AppShell({
         <span className="flex-1 text-center text-xs font-medium text-text-muted tracking-wide pointer-events-none">
           HyperShell
         </span>
+        <IconButton
+          className="h-8 w-8 shrink-0"
+          style={{ WebkitAppRegion: "no-drag" } as React.CSSProperties}
+          title={t(targetTheme === "light" ? "Switch to light theme" : "Switch to dark theme")}
+          aria-label={t(targetTheme === "light" ? "Switch to light theme" : "Switch to dark theme")}
+          onClick={toggleAppTheme}
+        >
+          {currentThemeVariant === "light" ? (
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+              <circle cx="12" cy="12" r="4" stroke="currentColor" strokeWidth="1.7" />
+              <path d="M12 2v2m0 16v2M4.93 4.93l1.42 1.42m11.3 11.3 1.42 1.42M2 12h2m16 0h2M4.93 19.07l1.42-1.42m11.3-11.3 1.42-1.42" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" />
+            </svg>
+          ) : (
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+              <path d="M20.2 15.4A8.5 8.5 0 0 1 8.6 3.8 8.5 8.5 0 1 0 20.2 15.4Z" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" />
+            </svg>
+          )}
+        </IconButton>
+        <IconButton
+          className="h-8 w-8 shrink-0"
+          style={{ WebkitAppRegion: "no-drag" } as React.CSSProperties}
+          title="https://github.com/watersupis/HyperShell"
+          aria-label="Open HyperShell GitHub repository"
+          onClick={() => void openGithubRepository()}
+        >
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+            <path d="M12 .9a11.1 11.1 0 0 0-3.51 21.63c.55.1.76-.24.76-.53v-2.07c-3.1.68-3.75-1.32-3.75-1.32-.5-1.3-1.24-1.65-1.24-1.65-1.01-.69.08-.68.08-.68 1.12.08 1.71 1.15 1.71 1.15 1 .1.76 2.28 3.74 1.61.1-.72.39-1.21.7-1.49-2.48-.28-5.09-1.24-5.09-5.52 0-1.22.44-2.22 1.15-3-.12-.28-.5-1.42.11-2.96 0 0 .94-.3 3.05 1.15a10.6 10.6 0 0 1 5.55 0c2.11-1.45 3.04-1.15 3.04-1.15.61 1.54.23 2.68.12 2.96.71.78 1.14 1.78 1.14 3 0 4.29-2.62 5.23-5.11 5.5.4.35.75 1.03.75 2.08V22c0 .29.2.64.77.53A11.1 11.1 0 0 0 12 .9Z" />
+          </svg>
+        </IconButton>
         {/* Reserve space for the window controls overlay on the right */}
         <div className="w-[140px] shrink-0" />
       </div>
@@ -150,20 +212,24 @@ export function AppShell({
         </Suspense>
       </Modal>
       <ConfirmDialog
-        open={pluginCloseConfirmation}
+        open={restartPromptOpen}
         title={t("Plugin changes need restart")}
-        message={t("Plugin changes were made. Restart the application now?")}
-        description={t("You can close this panel and restart later. Active sessions will disconnect if you restart now.")}
+        message={t("Restart the app to apply plugin changes")}
         confirmLabel={t("Restart app")}
-        cancelLabel={t("Close without restarting")}
-        onCancel={() => { setPluginCloseConfirmation(false); setPluginsOpen(false); }}
-        onConfirm={() => {
-          setPluginCloseConfirmation(false);
-          setPluginsOpen(false);
-          void getShell().pluginsRestart().catch((error: unknown) => {
-            toast.error(error instanceof Error ? error.message : t("Restart failed"));
-          });
-        }}
+        cancelLabel={t("Cancel")}
+        onCancel={() => setRestartPromptOpen(false)}
+        onConfirm={() => void confirmPluginRestart()}
+      />
+      <ConfirmDialog
+        open={closeConfirmationCount !== null}
+        title={t("Active sessions")}
+        message={t("{count} active sessions are still connected.").replace("{count}", String(closeConfirmationCount ?? 0))}
+        description={t("Closing this window will disconnect them. Do you want to continue?")}
+        confirmLabel={t("Close anyway")}
+        cancelLabel={t("Cancel")}
+        variant="danger"
+        onConfirm={() => respondToCloseConfirmation(true)}
+        onCancel={() => respondToCloseConfirmation(false)}
       />
     </div>
   );

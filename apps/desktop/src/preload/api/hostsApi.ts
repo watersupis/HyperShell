@@ -1,6 +1,8 @@
 import {
   exportHostsRequestSchema,
   hostFingerprintRecordSchema,
+  hostConnectionInfoSchema,
+  hostConnectionInfoRequestSchema,
   hostFingerprintLookupRequestSchema,
   hostFingerprintTrustRequestSchema,
   hostFingerprintRemoveRequestSchema,
@@ -18,6 +20,7 @@ import {
   upsertHostRequestSchema,
   type ExportHostsRequest,
   type HostFingerprintRecord,
+  type HostConnectionInfo,
   type HostFingerprintLookupRequest,
   type HostFingerprintTrustRequest,
   type HostFingerprintRemoveRequest,
@@ -38,6 +41,7 @@ import type { PreloadIpcRenderer, PreloadLogger } from "./types";
 
 export interface HostsApi {
   listHosts(): Promise<HostRecord[]>;
+  getHostConnectionInfo(request: { hostId: string }): Promise<HostConnectionInfo | null>;
   setHostStatusTargets(request: HostStatusTargetsRequest): Promise<void>;
   onHostStatus(listener: (event: HostStatusEvent) => void): () => void;
   upsertHost(request: UpsertHostRequest): Promise<HostRecord>;
@@ -64,6 +68,11 @@ export function createHostsApi(
     async listHosts(): Promise<HostRecord[]> {
       const result = await ipcRenderer.invoke(ipcChannels.hosts.list);
       return hostRecordArraySchema.parse(result);
+    },
+    async getHostConnectionInfo(request: { hostId: string }): Promise<HostConnectionInfo | null> {
+      const parsed = hostConnectionInfoRequestSchema.parse(request);
+      const result = await ipcRenderer.invoke(ipcChannels.hosts.getConnectionInfo, parsed);
+      return result === null ? null : hostConnectionInfoSchema.parse(result);
     },
     async setHostStatusTargets(request: HostStatusTargetsRequest): Promise<void> {
       const parsed = hostStatusTargetsRequestSchema.parse(request);

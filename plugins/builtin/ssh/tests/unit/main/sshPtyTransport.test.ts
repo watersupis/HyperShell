@@ -4,9 +4,11 @@ import type { SessionTransportEvent } from "@hypershell/session-core";
 import {
   buildSshArgs,
   buildSshPtyCommand,
+  sshDebugLogPath,
 } from "@hypershell/session-core";
 import {
   createSshPtyTransport,
+  createSshSessionTransport,
   type SshPtyExitEvent,
   type SshPtyProcess
 } from "../../../main/sshPtyTransport";
@@ -339,5 +341,32 @@ describe("buildSshArgs", () => {
     fakePty.emitData("Permission denied, please try again.\r\n");
 
     expect(fakePty.writes).toEqual([]);
+  });
+});
+
+describe("createSshSessionTransport", () => {
+  it("forces OpenSSH negotiation diagnostics into the per-session log", () => {
+    const fakePty = createFakePty();
+    let capturedArgs: string[] = [];
+
+    const transport = createSshSessionTransport(
+      {
+        sessionId: "s-negotiation-log",
+        transport: "ssh",
+        profileId: "host-negotiation-log",
+        cols: 80,
+        rows: 24,
+      },
+      (_file, args) => {
+        capturedArgs = args;
+        return fakePty.process;
+      },
+    );
+
+    const logPath = sshDebugLogPath("s-negotiation-log");
+    expect(capturedArgs).toContain("LogLevel=DEBUG1");
+    expect(capturedArgs).toContain("-v");
+    expect(capturedArgs).toContain(logPath);
+    transport.close();
   });
 });

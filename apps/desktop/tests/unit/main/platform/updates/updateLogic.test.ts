@@ -34,14 +34,14 @@ describe("parseLatestRelease", () => {
   it("extracts version and html url, stripping the v", () => {
     const result = parseLatestRelease({
       tag_name: "v0.2.0",
-      html_url: "https://github.com/tomertec/HyperShell/releases/tag/v0.2.0",
+      html_url: "https://github.com/watersupis/HyperShell/releases/tag/v0.2.0",
       draft: false,
       prerelease: false
     });
 
     expect(result).toEqual({
       version: "0.2.0",
-      htmlUrl: "https://github.com/tomertec/HyperShell/releases/tag/v0.2.0"
+      htmlUrl: "https://github.com/watersupis/HyperShell/releases/tag/v0.2.0"
     });
   });
 

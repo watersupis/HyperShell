@@ -8,6 +8,7 @@ import {
   fsCopyRequestSchema,
   fsShowSaveDialogRequestSchema,
   fsShowOpenDialogRequestSchema,
+  fsOpenTerminalDirectoryRequestSchema,
   fsDialogPathResponseSchema,
   ipcChannels,
   type FsEntry,
@@ -15,6 +16,7 @@ import {
   type FsListRequest,
   type FsListResponse,
   type FsPathRequest,
+  type FsOpenTerminalDirectoryRequest,
 } from "@hypershell/shared";
 import { z } from "zod";
 import type { PreloadIpcRenderer, PreloadLogger } from "./types";
@@ -28,6 +30,7 @@ export interface FsApi {
   fsShowSaveDialog(options?: { defaultPath?: string; filters?: Array<{ name: string; extensions: string[] }> }): Promise<string | null>;
   fsShowOpenDialog(options?: { title?: string; defaultPath?: string; filters?: Array<{ name: string; extensions: string[] }>; directory?: boolean }): Promise<string | null>;
   fsOpenItem(request: { path: string }): Promise<void>;
+  fsOpenTerminalDirectory(request: FsOpenTerminalDirectoryRequest): Promise<void>;
   fsShowInFolder(request: { path: string }): Promise<void>;
   fsTrash(request: { path: string }): Promise<void>;
   fsRename(request: { oldPath: string; newPath: string }): Promise<void>;
@@ -77,6 +80,10 @@ export function createFsApi(
     async fsOpenItem(request: { path: string }): Promise<void> {
       const parsed = fsPathRequestSchema.parse(request);
       await ipcRenderer.invoke(ipcChannels.fs.openItem, parsed);
+    },
+    async fsOpenTerminalDirectory(request: FsOpenTerminalDirectoryRequest): Promise<void> {
+      const parsed = fsOpenTerminalDirectoryRequestSchema.parse(request);
+      await ipcRenderer.invoke(ipcChannels.fs.openTerminalDirectory, parsed);
     },
     async fsShowInFolder(request: { path: string }): Promise<void> {
       const parsed = fsPathRequestSchema.parse(request);

@@ -25,7 +25,7 @@ describe("tab title color rules", () => {
 
   it("maps palette ids to theme variables", () => {
     expect(getTabTitleColorCssValue("orange")).toBe("var(--host-orange)");
-    expect(getTabTitleColorCssValue("yellow")).toBe("var(--tab-title-yellow)");
+    expect(getTabTitleColorCssValue("yellow")).toBe("var(--host-yellow)");
     expect(getTabTitleColorCssValue("pink")).toBe("var(--host-pink)");
   });
 });

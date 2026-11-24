@@ -190,8 +190,8 @@ export function createUpdateService(deps: UpdateServiceDeps): UpdateService {
   }
 
   function openRelease(): void {
-    if (state.releaseUrl && deps.openExternal) {
-      deps.openExternal(state.releaseUrl);
+    if (deps.openExternal) {
+      deps.openExternal(state.releaseUrl ?? REPOSITORY_URL);
     }
   }
 
@@ -206,7 +206,8 @@ export function createUpdateService(deps: UpdateServiceDeps): UpdateService {
 }
 
 const RELEASE_API_URL =
-  "https://api.github.com/repos/tomertec/HyperShell/releases/latest";
+  "https://api.github.com/repos/watersupis/HyperShell/releases/latest";
+const REPOSITORY_URL = "https://github.com/watersupis/HyperShell";
 
 let realService: UpdateService | null = null;
 let stateEmitter: (state: UpdateState) => void = () => {};

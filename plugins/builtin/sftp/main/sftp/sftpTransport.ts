@@ -323,7 +323,7 @@ export function buildConnectConfig(
     host: options.hostname,
     port: options.port ?? 22,
     username: sshUsername,
-    keepaliveInterval: (options.keepAliveSeconds ?? 60) * 1000
+    keepaliveInterval: (options.keepAliveSeconds ?? 30) * 1000
   };
 
   if (keyPath) {

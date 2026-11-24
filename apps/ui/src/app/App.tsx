@@ -156,6 +156,7 @@ function useAppTheme() {
 }
 
 function MainApp() {
+  const t = (key: string) => internalPluginUiHostServices.i18n.translate(key, internalPluginUiHostServices.i18n.getLocale());
   const [hosts, setHosts] = useState<HostRecord[]>([]);
   const [tags, setTags] = useState<TagRecord[]>([]);
   const [isQuickConnectOpen, setIsQuickConnectOpen] = useState(false);
@@ -183,6 +184,13 @@ function MainApp() {
       .flatMap((plugin) => plugin.getHostActions?.({
         openTab,
         host: {
+          getWorkspaceTabs: () => layoutStore.getState().tabs,
+          activateTab: (sessionId) => {
+            const state = layoutStore.getState();
+            const pane = state.panes.find((item) => item.tabSessionIds.includes(sessionId));
+            state.activateTab(sessionId, pane?.paneId);
+          },
+          settings: internalPluginUiHostServices.settings,
           isAvailable: internalPluginUiHostServices.isAvailable,
           challenges: internalPluginUiHostServices.challenges,
           sftp: internalPluginUiHostServices.sftp,
@@ -570,6 +578,12 @@ function MainApp() {
     await getShell().removeHost({ id: host.id });
   }, []);
 
+  const renameHost = useCallback((host: HostRecord, name: string) => {
+    const updated = { ...host, name };
+    setHosts((previous) => previous.map((item) => item.id === host.id ? updated : item));
+    void hostEditorContribution?.persistRecord?.(updated, internalPluginUiHostServices);
+  }, [hostEditorContribution]);
+
   const toggleFavoriteHost = useCallback(
     (host: HostRecord) => {
       const updated = { ...host, isFavorite: !host.isFavorite };
@@ -584,6 +598,11 @@ function MainApp() {
     setHosts((prev) => prev.map((h) => (h.id === host.id ? updated : h)));
     void hostEditorContribution?.persistRecord?.(updated, internalPluginUiHostServices);
   }, [hostEditorContribution]);
+
+  const setWorkspaceHostColor = useCallback((hostId: string, color: string | null) => {
+    const host = hosts.find((item) => item.id === hostId);
+    if (host) setHostColor(host, color);
+  }, [hosts, setHostColor]);
 
   const reorderHosts = useCallback((items: Array<{ id: string; sortOrder: number; group: string }>) => {
     setHosts((prev) => {
@@ -787,6 +806,7 @@ function MainApp() {
             onNewHost={() => { setEditingHost(null); setHostModalOpen(true); }}
             onDuplicateHost={duplicateHost}
             onDeleteHost={(host) => { void deleteHost(host); }}
+            onRenameHost={renameHost}
             onToggleFavoriteHost={toggleFavoriteHost}
             onSetHostColor={setHostColor}
             onReorderHosts={reorderHosts}
@@ -802,6 +822,8 @@ function MainApp() {
           <Workspace
             onConnectSsh={connectSshAdHoc}
             enabledInternalPluginIds={enabledInternalPluginIds}
+            hosts={hosts}
+            onSetHostColor={setWorkspaceHostColor}
           />
         </div>
       </AppShell>
@@ -841,13 +863,13 @@ function MainApp() {
       <Modal
         open={hostModalOpen}
         onClose={() => setHostModalOpen(false)}
-        title={editingHost ? `Edit ${editingHost.name}` : "New Host"}
+        title={editingHost ? `${t("Edit Host")}: ${editingHost.name}` : t("New Host")}
       >
         <DeferredMount active={hostModalOpen}>
           {HostEditor && <HostEditor
             key={editingHost?.id ?? "new"}
             initialValue={editingHost ?? undefined}
-            submitLabel={editingHost ? "Update host" : "Add host"}
+            submitLabel={editingHost ? t("Update host") : t("Add host")}
             host={internalPluginUiHostServices}
             onTagsChanged={(updatedTags: TagRecord[]) => setTags(updatedTags)}
             onSubmit={(value: HostFormValue) => {

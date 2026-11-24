@@ -19,7 +19,7 @@ function createContext(grantedPermissions: readonly PluginPermission[] = ["hosts
   return {
     manifest,
     grantedPermissions,
-    registrations: { registerCommand: () => ({ dispose() {} }), registerView: () => ({ dispose() {} }) },
+    registrations: { registerCommand: () => ({ dispose() {} }), registerView: () => ({ dispose() {} }), registerSecondarySidebarHeader: () => ({ dispose() {} }) },
     host: {} as PluginHostApi,
   };
 }
@@ -68,5 +68,12 @@ describe("plugin permission guards", () => {
     await expect(guarded.systems.inspect("session-1", "metrics")).rejects.toThrow("monitoring.read");
     await expect(guarded.systems.inspect("session-1", "terminate-process", "42")).rejects.toThrow("processes.terminate");
     expect(inspect).toHaveBeenCalledTimes(1);
+
+    const processControl = createPermissionGuardedHostApi(
+      createContext(["processes.terminate"]),
+      { systems: { inspect } } as unknown as PluginHostApi,
+    );
+    await expect(processControl.systems.inspect("session-1", "renice-process", "42:-5")).resolves.toBe("ok");
+    expect(inspect).toHaveBeenCalledWith("session-1", "renice-process", "42:-5");
   });
 });

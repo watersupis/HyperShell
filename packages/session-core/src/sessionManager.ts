@@ -63,6 +63,7 @@ export interface OpenSessionResult {
 
 export interface ExecCommandOptions {
   timeoutMs?: number;
+  onStderr?: (data: string) => void;
 }
 
 export type SessionCommandExecutor = (

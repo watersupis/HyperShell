@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from "react";
 import { useI18n } from "../shared/i18n";
+import { useSecondarySidebarLayoutStore } from "./secondarySidebarStore";
 
 export interface SecondarySidebarProps {
   open: boolean;
@@ -19,6 +20,7 @@ export function SecondarySidebar({
   children,
 }: SecondarySidebarProps) {
   const { t } = useI18n();
+  const headerContribution = useSecondarySidebarLayoutStore((state) => state.headerContribution);
   const [resizeStart, setResizeStart] = useState<{ pointerId: number; x: number; width: number } | null>(null);
 
   if (!open) return null;
@@ -49,8 +51,35 @@ export function SecondarySidebar({
         }}
       />
       <aside className="flex h-full min-h-0 shrink-0 flex-col border-l border-border bg-base-800" style={{ width }}>
-        <header className="flex h-11 shrink-0 items-center justify-between border-b border-border px-3">
-          <span className="truncate text-sm font-medium text-text-primary">{t(title)}</span>
+        <header className="flex h-11 shrink-0 items-center gap-2 border-b border-border px-3">
+          <span className="min-w-0 flex-1 truncate text-sm font-medium text-text-primary">{t(title)}</span>
+          {headerContribution?.controls.map((control) => control.type === "select" ? (
+            <select
+              key={control.id}
+              aria-label={control.label}
+              value={control.value}
+              onChange={(event) => headerContribution.onAction(control.id, event.currentTarget.value)}
+              className="h-8 min-w-0 max-w-24 rounded border border-border bg-base-800 px-1.5 text-xs text-text-secondary"
+            >
+              {control.options.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
+            </select>
+          ) : (
+            <button
+              key={control.id}
+              type="button"
+              onClick={() => headerContribution.onAction(control.id)}
+              className="grid size-8 shrink-0 place-items-center rounded text-text-muted hover:bg-base-700 hover:text-text-primary"
+              aria-label={control.label}
+              title={control.label}
+              aria-pressed={control.pressed}
+            >
+              {control.icon === "pause" ? (
+                <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M5 3.5v9m6-9v9" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" /></svg>
+              ) : (
+                <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="m5 3.5 7 4.5-7 4.5z" fill="currentColor" /></svg>
+              )}
+            </button>
+          ))}
           <button
             type="button"
             onClick={onClose}

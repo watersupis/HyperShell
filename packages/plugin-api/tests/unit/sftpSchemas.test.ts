@@ -25,6 +25,11 @@ describe("SFTP schemas", () => {
     expect(result.success).toBe(true);
   });
 
+  it("validates a non-negative SFTP keep-alive interval", () => {
+    expect(sftpConnectRequestSchema.safeParse({ hostId: "abc123", keepAliveSeconds: 30 }).success).toBe(true);
+    expect(sftpConnectRequestSchema.safeParse({ hostId: "abc123", keepAliveSeconds: -1 }).success).toBe(false);
+  });
+
   it("validates connect request by sessionId", () => {
     const result = sftpConnectRequestSchema.safeParse({ sessionId: "sess-1" });
     expect(result.success).toBe(true);

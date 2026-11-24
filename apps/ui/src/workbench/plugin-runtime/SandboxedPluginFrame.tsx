@@ -7,6 +7,8 @@ import { appThemeVariant } from "../shell/settings/appThemes";
 import { sessionInputRouterStore } from "./sessionInputRouter";
 import { isPluginWorkspaceTab } from "./internalPluginRegistry";
 import { layoutStore, resolveTabTitle } from "../editor-area/layoutStore";
+import type { PluginSidebarHeaderControl } from "@hypershell/plugin-api";
+import { useSecondarySidebarLayoutStore } from "../secondary-sidebar/secondarySidebarStore";
 
 type PluginRuntimePackage = {
   manifest: { id: string; name: string; version: string; description: string; apiVersion: string; entrypoint: string; permissions: string[]; contributions: string[]; ui?: { placement?: "workspace.tab" | "workspace.secondarySidebar" | "workspace.panel"; slots?: string[]; hostContextMenu?: boolean } };
@@ -59,7 +61,36 @@ export function SandboxedPluginFrame({ pluginId, hostId, surface, sessionTargets
       const message = event.data as Record<string, unknown>;
       if (message.pluginId !== pluginId || typeof message.type !== "string") return;
 
-      if (message.type === "plugin.ready") {
+      if (message.type === "sidebar.header.register" && surface === pluginUiSlots.secondarySidebar) {
+        if (typeof message.registrationId !== "string" || !Array.isArray(message.controls) || message.controls.length > 8) return;
+        const controls: PluginSidebarHeaderControl[] = [];
+        const controlIds = new Set<string>();
+        for (const rawControl of message.controls) {
+          if (!rawControl || typeof rawControl !== "object") return;
+          const control = rawControl as Record<string, unknown>;
+          if (typeof control.id !== "string" || control.id.length > 80 || typeof control.label !== "string" || control.label.length > 120) return;
+          if (controlIds.has(control.id)) return;
+          controlIds.add(control.id);
+          if (control.type === "select" && typeof control.value === "string" && control.value.length <= 40 && Array.isArray(control.options) && control.options.length > 0 && control.options.length <= 20) {
+            const options = control.options.filter((option): option is { value: string; label: string } => Boolean(option) && typeof option === "object" && typeof (option as Record<string, unknown>).value === "string" && typeof (option as Record<string, unknown>).label === "string");
+            if (options.length !== control.options.length || options.some((option) => option.value.length > 40 || option.label.length > 80)) return;
+            controls.push({ type: "select", id: control.id, label: control.label, value: control.value, options });
+          } else if (control.type === "icon-button" && (control.icon === "pause" || control.icon === "play") && (control.pressed === undefined || typeof control.pressed === "boolean")) {
+            controls.push({ type: "icon-button", id: control.id, label: control.label, icon: control.icon, pressed: control.pressed as boolean | undefined });
+          } else return;
+        }
+        useSecondarySidebarLayoutStore.getState().setHeaderContribution({
+          pluginId,
+          registrationId: message.registrationId,
+          controls,
+          onAction: (id, value) => frame.contentWindow?.postMessage({ pluginId, type: "sidebar.header.action", registrationId: message.registrationId, id, value }, "*"),
+        });
+      } else if (message.type === "sidebar.header.remove") {
+        const current = useSecondarySidebarLayoutStore.getState().headerContribution;
+        if (current?.pluginId === pluginId && current.registrationId === message.registrationId) {
+          useSecondarySidebarLayoutStore.getState().setHeaderContribution(null);
+        }
+      } else if (message.type === "plugin.ready") {
         setStatus("Running in sandbox");
       } else if (message.type === "plugin.navigationAttempt") {
         setError("Plugin attempted to navigate its sandbox");
@@ -152,6 +183,8 @@ export function SandboxedPluginFrame({ pluginId, hostId, surface, sessionTargets
     return () => {
       window.removeEventListener("message", listener);
       onSurfaceContributionChange?.(false);
+      const current = useSecondarySidebarLayoutStore.getState().headerContribution;
+      if (current?.pluginId === pluginId) useSecondarySidebarLayoutStore.getState().setHeaderContribution(null);
     };
   }, [pluginId, runtime, surface, onSurfaceContributionChange]);
 

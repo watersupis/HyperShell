@@ -4,6 +4,7 @@ import { sessionStateStore } from "../editor-area/sessionStateStore";
 import { settingsStore } from "../shell/settings/settingsStore";
 import { useSessionStats, formatDuration } from "./useSessionStats";
 import { latencyTone } from "./latencyTone";
+import { useI18n } from "../shared/i18n";
 
 const LATENCY_TONE_CLASS = {
   normal: "text-text-secondary",
@@ -58,6 +59,7 @@ function DatabaseIcon() {
 }
 
 export function StatusBar() {
+  const { t } = useI18n();
   const tabs = useStore(layoutStore, (s) => s.tabs);
   const activeSessionId = useStore(layoutStore, (s) => s.activeSessionId);
   const showActiveProcess = useStore(settingsStore, (s) => s.settings.general.showActiveProcess);
@@ -154,14 +156,16 @@ export function StatusBar() {
             )}
           </>
         ) : (
-          <span className="text-text-muted">No active session</span>
+          <span className="text-text-muted">{t("No active session")}</span>
         )}
       </div>
 
       {/* Right side */}
       <div className="flex items-center shrink-0 ml-2">
         <span className="text-[11px] text-text-muted">
-          {tabs.length} session{tabs.length !== 1 ? "s" : ""}
+          {tabs.length === 1
+            ? t("{count} session").replace("{count}", "1")
+            : t("{count} sessions").replace("{count}", String(tabs.length))}
         </span>
       </div>
     </div>

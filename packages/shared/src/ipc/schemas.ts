@@ -258,6 +258,25 @@ export const hostStatusEventSchema = z.object({
   checkedAt: z.string(),
 });
 
+export const hostConnectionInfoSchema = z.object({
+  collectedAt: z.string(),
+  operatingSystem: z.string().nullable(),
+  hostname: z.string().nullable(),
+  kernel: z.string().nullable(),
+  architecture: z.string().nullable(),
+  cpu: z.string().nullable(),
+  memory: z.string().nullable(),
+  uptime: z.string().nullable(),
+  keyExchange: z.string().nullable(),
+  hostKey: z.string().nullable(),
+  cipherClientToServer: z.string().nullable(),
+  macClientToServer: z.string().nullable(),
+  cipherServerToClient: z.string().nullable(),
+  macServerToClient: z.string().nullable(),
+});
+export const hostConnectionInfoRequestSchema = z.object({ hostId: z.string().min(1) });
+export type HostConnectionInfo = z.infer<typeof hostConnectionInfoSchema>;
+
 export type HostRecord = z.infer<typeof hostRecordSchema>;
 export type UpsertHostRequest = z.infer<typeof upsertHostRequestSchema>;
 export type RemoveHostRequest = z.infer<typeof removeHostRequestSchema>;
@@ -1124,6 +1143,12 @@ export type FsGetDrivesResponse = z.infer<typeof fsGetDrivesResponseSchema>;
 
 export const fsPathRequestSchema = z.object({ path: z.string() });
 export type FsPathRequest = z.infer<typeof fsPathRequestSchema>;
+
+export const fsOpenTerminalDirectoryRequestSchema = z.object({
+  kind: z.enum(["logs", "recordings"]),
+  path: z.string().optional(),
+});
+export type FsOpenTerminalDirectoryRequest = z.infer<typeof fsOpenTerminalDirectoryRequestSchema>;
 
 export const fsCopyRequestSchema = z.object({
   paths: z.array(z.string()).min(1),

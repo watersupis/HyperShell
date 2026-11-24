@@ -13,12 +13,12 @@ function formatDateTime(value: string): string {
   return parsed.toLocaleString();
 }
 
-function formatDuration(record: ConnectionHistoryRecord): string {
+function formatDuration(record: ConnectionHistoryRecord, activeLabel: string): string {
   if (!record.wasSuccessful) {
     return "-";
   }
   if (!record.disconnectedAt) {
-    return "Active";
+    return activeLabel;
   }
 
   const start = new Date(record.connectedAt).getTime();
@@ -46,6 +46,7 @@ export function ConnectionHistoryDialog({
   services,
   onClose,
 }: ConnectionHistoryDialogProps) {
+  const t = (key: string) => services.i18n.translate(key, services.i18n.getLocale());
   const [rows, setRows] = useState<ConnectionHistoryRecord[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -68,7 +69,7 @@ export function ConnectionHistoryDialog({
     } catch (err) {
       setRows([]);
       setError(
-        err instanceof Error ? err.message : "Failed to load connection history."
+        err instanceof Error ? err.message : t("Failed to load connection history.")
       );
     } finally {
       setLoading(false);
@@ -102,12 +103,12 @@ export function ConnectionHistoryDialog({
     <Modal
       open={open}
       onClose={onClose}
-      title={host ? `Connection History: ${host.name}` : "Connection History"}
+      title={host ? `${t("Connection History")}: ${host.name}` : t("Connection History")}
     >
       <div className="grid gap-3">
         <div className="flex items-center justify-between">
           <p className="text-xs text-text-muted">
-            Success: {summary.success} · Failed: {summary.failed}
+            {t("Success")}: {summary.success} · {t("Failed")}: {summary.failed}
           </p>
           <Button
             variant="outline"
@@ -115,7 +116,7 @@ export function ConnectionHistoryDialog({
             onClick={() => void refresh()}
             disabled={loading || !host}
           >
-            Refresh
+            {t("Refresh")}
           </Button>
         </div>
 
@@ -129,11 +130,11 @@ export function ConnectionHistoryDialog({
           <table className="w-full text-xs">
             <thead className="sticky top-0 bg-base-900/80">
               <tr className="text-left text-text-muted">
-                <th className="px-3 py-2 font-medium">Host</th>
-                <th className="px-3 py-2 font-medium">Connected</th>
-                <th className="px-3 py-2 font-medium">Result</th>
-                <th className="px-3 py-2 font-medium">Duration</th>
-                <th className="px-3 py-2 font-medium">Error</th>
+                <th className="px-3 py-2 font-medium">{t("Host")}</th>
+                <th className="px-3 py-2 font-medium">{t("Connected")}</th>
+                <th className="px-3 py-2 font-medium">{t("Result")}</th>
+                <th className="px-3 py-2 font-medium">{t("Duration")}</th>
+                <th className="px-3 py-2 font-medium">{t("Error")}</th>
               </tr>
             </thead>
             <tbody>
@@ -147,13 +148,13 @@ export function ConnectionHistoryDialog({
                   </td>
                   <td className="px-3 py-2">
                     {row.wasSuccessful ? (
-                      <span className="text-success">Success</span>
+                      <span className="text-success">{t("Success")}</span>
                     ) : (
-                      <span className="text-danger">Failed</span>
+                      <span className="text-danger">{t("Failed")}</span>
                     )}
                   </td>
                   <td className="px-3 py-2 text-text-muted">
-                    {formatDuration(row)}
+                    {formatDuration(row, t("Active"))}
                   </td>
                   <td className="px-3 py-2 text-text-muted">
                     {row.errorMessage ?? "-"}
@@ -163,7 +164,7 @@ export function ConnectionHistoryDialog({
               {!loading && rows.length === 0 && !error ? (
                 <tr>
                   <td colSpan={5} className="px-3 py-6 text-center text-text-muted">
-                    No connection history yet.
+                    {t("No connection history yet.")}
                   </td>
                 </tr>
               ) : null}
