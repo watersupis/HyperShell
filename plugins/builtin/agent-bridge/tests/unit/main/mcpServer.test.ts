@@ -205,6 +205,16 @@ describe("Agent Bridge MCP server", () => {
       expect(blockedBody.result.content[0]?.text).toContain("disabled");
 
       config.allowLocalExec = true;
+      await fetch(url, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 40,
+          method: "initialize",
+          params: { clientInfo: { name: "antigravity", version: "2.0" } },
+        }),
+      });
       const listRes = await fetch(url, {
         method: "POST",
         headers,
@@ -241,8 +251,12 @@ describe("Agent Bridge MCP server", () => {
       };
       expect(parsed.exitCode).toBe(0);
       expect(parsed.stdout).toContain("hypershell-local-ok");
-      expect(audits.at(-1)?.tool).toBe("exec_local_command");
-      expect(audits.at(-1)?.hostName).toMatch(/^local:/);
+      const lastAudit = audits.at(-1);
+      expect(lastAudit?.tool).toBe("exec_local_command");
+      expect(lastAudit?.hostName).toMatch(/^local:/);
+      expect(lastAudit?.caller).toContain("antigravity/2.0");
+      expect(lastAudit?.command).toContain("echo hypershell-local-ok");
+      expect(lastAudit?.resultPreview).toContain("hypershell-local-ok");
     } finally {
       await server.stop();
     }

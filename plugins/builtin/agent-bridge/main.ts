@@ -38,6 +38,33 @@ export interface AgentBridgePluginServices {
     connectionPool: Ssh2ConnectionPool;
   };
   pluginMainMethods: PluginMainMethodRegistry;
+  logProjectEvent?: (entry: {
+    level: "debug" | "info" | "warn" | "error";
+    source: string;
+    message: string;
+  }) => void;
+}
+
+function formatAuditForProjectLog(entry: AgentBridgeAuditEntry): string {
+  const header = [
+    `[MCP]`,
+    `Caller: ${entry.caller}`,
+    `Tool: ${entry.tool}`,
+    entry.hostName ? `Target: ${entry.hostName}` : null,
+    `Status: ${entry.ok ? "OK" : "FAILED"} (${entry.durationMs}ms)`,
+  ]
+    .filter(Boolean)
+    .join(" | ");
+  const lines = [header];
+  if (entry.command) {
+    lines.push(`Command: ${entry.command}`);
+  }
+  if (entry.error) {
+    lines.push(`Error: ${entry.error}`);
+  } else if (entry.resultPreview) {
+    lines.push(`Result: ${entry.resultPreview}`);
+  }
+  return lines.join("\n");
 }
 
 function generateToken(): string {
@@ -98,6 +125,11 @@ export function registerAgentBridgePlugin(services: AgentBridgePluginServices): 
     },
     onAudit: (entry) => {
       auditLogs = [entry, ...auditLogs].slice(0, MAX_AUDIT_ENTRIES);
+      services.logProjectEvent?.({
+        level: entry.ok ? "info" : "error",
+        source: "mcp",
+        message: formatAuditForProjectLog(entry),
+      });
     },
   });
 

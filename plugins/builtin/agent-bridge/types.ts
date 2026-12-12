@@ -23,8 +23,11 @@ export interface AgentBridgeAuditEntry {
   id: string;
   timestamp: number;
   tool: string;
+  caller: string;
   hostName: string | null;
   summary: string;
+  command?: string;
+  resultPreview?: string;
   ok: boolean;
   durationMs: number;
   error?: string;

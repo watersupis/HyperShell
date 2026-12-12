@@ -47,6 +47,11 @@ export interface BuiltinPluginRuntimeServices {
   onSessionRecorder: (manager: SessionOutputObserver | null) => void;
   emitSessionEvent: (event: unknown) => void;
   pluginMainMethods: PluginMainMethodRegistry;
+  logProjectEvent?: (entry: {
+    level: "debug" | "info" | "warn" | "error";
+    source: string;
+    message: string;
+  }) => void;
   fetch?: (input: string, init?: RequestInit) => Promise<Response>;
   sessions: SftpPluginServices["sessions"];
   editorWindows: SftpPluginServices["editorWindows"];
@@ -164,6 +169,7 @@ export function createBuiltinPluginModules(services: BuiltinPluginRuntimeService
         credentials: services.credentials,
         ssh: services.ssh,
         pluginMainMethods: services.pluginMainMethods,
+        logProjectEvent: services.logProjectEvent,
       }),
     },
   ];

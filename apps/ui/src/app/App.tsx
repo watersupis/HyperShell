@@ -857,6 +857,23 @@ function MainApp() {
     })];
   }, [hosts, connectHost, enabledInternalPluginIds, builtinHostActions, openTab]);
 
+  const openProjectLogsTab = useCallback(() => {
+    const sessionId = "hypershell:project-logs";
+    const current = layoutStore.getState();
+    const pane = current.panes.find((item) => item.tabSessionIds.includes(sessionId));
+    if (pane) current.activateTab(sessionId, pane.paneId);
+    else current.openTab({ sessionId, tabKey: sessionId, title: t("Logs"), type: "project-logs" });
+  }, [t]);
+
+  useEffect(() => {
+    const handleOpenProjectLogs = () => {
+      setSettingsOpen(false);
+      openProjectLogsTab();
+    };
+    window.addEventListener("hypershell:open-project-logs", handleOpenProjectLogs);
+    return () => window.removeEventListener("hypershell:open-project-logs", handleOpenProjectLogs);
+  }, [openProjectLogsTab]);
+
   return (
     <>
       <AppShell
@@ -867,13 +884,7 @@ function MainApp() {
         ) : null}
         onCloseSecondarySidebar={closeSecondarySidebar}
         onQuickConnect={() => setIsQuickConnectOpen(true)}
-        onOpenProjectLogs={() => {
-          const sessionId = "hypershell:project-logs";
-          const current = layoutStore.getState();
-          const pane = current.panes.find((item) => item.tabSessionIds.includes(sessionId));
-          if (pane) current.activateTab(sessionId, pane.paneId);
-          else current.openTab({ sessionId, tabKey: sessionId, title: t("Logs"), type: "project-logs" });
-        }}
+        onOpenProjectLogs={openProjectLogsTab}
         projectLogsOpen={useStore(layoutStore, (state) => state.activeSessionId === "hypershell:project-logs")}
         onOpenSettings={() => setSettingsOpen(true)}
         onOpenPlugin={(pluginId, placement, title) => openPlugin(pluginId, placement, undefined, title)}

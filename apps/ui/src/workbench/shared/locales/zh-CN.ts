@@ -923,6 +923,7 @@ export const messages: Record<string, string> = {
   "No saved SSH hosts found.": "暂无已保存的 SSH 主机。",
   "CLI Quick Setup": "CLI 快速接入配置",
   "Recent Activity": "最近调用记录",
+  "View in System Logs": "在系统日志中查看",
   "No AI CLI tool calls recorded yet.": "暂无 AI CLI 调用记录。",
   "Docker Manager": "Docker 管理",
   "Inspect remote processes, working directories, and listening ports.": "查看远程进程、工作目录和监听端口。",

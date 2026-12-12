@@ -474,18 +474,27 @@ export function AgentBridgeSettingsPage({ host }: PluginSettingsPageProps) {
           <span className="select-none text-[10px] font-medium uppercase tracking-widest text-text-muted/70">
             {t("Recent Activity")}
           </span>
-          {status.auditLogs.length > 0 && (
+          <div className="flex items-center gap-3">
             <button
               type="button"
-              onClick={() => void clearAudit()}
-              className="text-xs text-text-muted hover:text-text-primary"
+              onClick={() => window.dispatchEvent(new CustomEvent("hypershell:open-project-logs"))}
+              className="text-xs text-accent hover:underline"
             >
-              {t("Clear")}
+              {t("View in System Logs")}
             </button>
-          )}
+            {status.auditLogs.length > 0 && (
+              <button
+                type="button"
+                onClick={() => void clearAudit()}
+                className="text-xs text-text-muted hover:text-text-primary"
+              >
+                {t("Clear")}
+              </button>
+            )}
+          </div>
         </div>
 
-        <div className="max-h-48 overflow-y-auto rounded-lg border border-border bg-base-900/50">
+        <div className="max-h-56 overflow-y-auto rounded-lg border border-border bg-base-900/50">
           {status.auditLogs.length === 0 ? (
             <div className="p-3 text-xs text-text-muted">
               {t("No AI CLI tool calls recorded yet.")}
@@ -493,20 +502,32 @@ export function AgentBridgeSettingsPage({ host }: PluginSettingsPageProps) {
           ) : (
             <div className="divide-y divide-border/50">
               {status.auditLogs.slice(0, 50).map((entry) => (
-                <div key={entry.id} className="flex items-center justify-between gap-3 px-3 py-2 text-xs">
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-2">
+                <div key={entry.id} className="flex items-start justify-between gap-3 px-3 py-2 text-xs">
+                  <div className="min-w-0 flex-1 space-y-0.5">
+                    <div className="flex flex-wrap items-center gap-1.5">
                       <span className={entry.ok ? "text-emerald-400" : "text-error"}>
                         {entry.ok ? "●" : "✕"}
                       </span>
                       <span className="font-mono font-medium text-text-primary">{entry.tool}</span>
+                      {entry.caller && (
+                        <span className="rounded border border-border/70 bg-base-800/80 px-1.5 py-0.5 font-mono text-[10px] text-text-secondary">
+                          {entry.caller}
+                        </span>
+                      )}
                       {entry.hostName && (
                         <span className="rounded bg-base-800 px-1.5 py-0.5 text-[11px] text-text-secondary">
                           {entry.hostName}
                         </span>
                       )}
                     </div>
-                    <div className="mt-0.5 truncate text-text-muted">{entry.summary}</div>
+                    <div className="truncate font-mono text-[11px] text-text-primary/90">
+                      {entry.command ?? entry.summary}
+                    </div>
+                    {(entry.error || entry.resultPreview) && (
+                      <div className={`truncate font-mono text-[11px] ${entry.error ? "text-error" : "text-text-muted"}`}>
+                        {entry.error ?? entry.resultPreview}
+                      </div>
+                    )}
                   </div>
                   <div className="shrink-0 text-right text-[11px] text-text-muted">
                     <div>{entry.durationMs}ms</div>

@@ -27,6 +27,29 @@ function redactMessage(message: string): string {
   return message.replace(/(["']?\b(?:password|passwd|token|secret|authorization|private[_-]?key)["']?\s*[:=]\s*)(?:"[^"]*"|'[^']*'|[^\s,;}]+)/gi, "$1\"[REDACTED]\"");
 }
 
+export function appendSystemProjectLog(
+  db: SqliteDatabase,
+  input: { level: ProjectLogLevel; source: string; message: string },
+  emit?: (entry: ProjectLogRecord) => void,
+): ProjectLogRecord | null {
+  try {
+    const repository = createProjectLogsRepository(db);
+    const entry = projectLogEntrySchema.parse({
+      id: randomUUID(),
+      timestamp: Date.now(),
+      level: input.level,
+      source: input.source.slice(0, 120),
+      message: redactMessage(input.message).slice(0, 8000),
+    });
+    if (repository.append(entry)) {
+      emit?.(entry);
+    }
+    return entry;
+  } catch {
+    return null;
+  }
+}
+
 export function registerProjectLogsIpc(
   ipcMain: IpcMainLike,
   db: SqliteDatabase,

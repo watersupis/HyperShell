@@ -59,7 +59,7 @@ import { internalPluginCatalog } from "../../plugin-runtime/internalPluginCatalo
 import { activateEnabledPlugins } from "../../plugin-runtime/pluginHost";
 import { createBuiltinPluginModules } from "@hypershell/builtin-runtime";
 import { createSessionLogger, registerLoggingIpc } from "./loggingIpc";
-import { registerProjectLogsIpc } from "./projectLogsIpc";
+import { appendSystemProjectLog, registerProjectLogsIpc } from "./projectLogsIpc";
 import type { SessionOutputObserver } from "@hypershell/session-core";
 import { registerBackupIpc } from "./backupIpc";
 import { registerSessionRecoveryIpc } from "./sessionRecoveryIpc";
@@ -689,9 +689,16 @@ export function registerIpc(
     ...internalPluginCatalog.filter((plugin) => plugin.kind === "core").map((plugin) => plugin.id),
   ]);
   markInitStage("plugin-ipc-registered");
+  const projectLogsDatabase = getDb() ?? openDatabase();
+  const emitProjectLog =
+    process.env.VITEST === "true" ? undefined : options.emitProjectLog;
+
   const pluginModules = createBuiltinPluginModules({
     ipcMain,
     fetch: (url, init) => net.fetch(url, init),
+    logProjectEvent: (entry) => {
+      appendSystemProjectLog(projectLogsDatabase, entry, emitProjectLog);
+    },
     platform: {
       paths: {
         getUserDataDirectory: () => app.getPath("userData"),
@@ -933,11 +940,10 @@ export function registerIpc(
     execHostCommand,
   }, path.join(app.getPath("userData"), "plugins"));
   registerLoggingIpc(ipcMain, sessionLogger);
-  const projectLogsDatabase = getDb() ?? openDatabase();
   const cleanupProjectLogsIpc = registerProjectLogsIpc(
     ipcMain,
     projectLogsDatabase,
-    process.env.VITEST === "true" ? undefined : (entry) => options.emitProjectLog?.(entry),
+    emitProjectLog,
     process.env.VITEST !== "true",
   );
   registerBackupIpc(ipcMain);

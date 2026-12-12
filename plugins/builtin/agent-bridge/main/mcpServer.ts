@@ -47,6 +47,67 @@ function optionalEnvMap(record: Record<string, unknown>, field: string): Record<
 
 const MCP_PROTOCOL_VERSION = "2025-03-26";
 const MAX_BODY_BYTES = 4 * 1024 * 1024;
+const MAX_AUDIT_RESULT_CHARS = 1500;
+
+function redactSensitiveText(text: string): string {
+  return text.replace(
+    /(["']?\b(?:password|passwd|token|secret|authorization|private[_-]?key)["']?\s*[:=]\s*)(?:"[^"]*"|'[^']*'|[^\s,;}]+)/gi,
+    '$1"[REDACTED]"',
+  );
+}
+
+function truncateText(text: string, maxChars: number): string {
+  const cleaned = redactSensitiveText(text).trim();
+  if (cleaned.length <= maxChars) return cleaned;
+  return `${cleaned.slice(0, maxChars)}…`;
+}
+
+function normalizeRemoteAddress(raw: string | undefined): string {
+  if (!raw) return "unknown";
+  return raw.startsWith("::ffff:") ? raw.slice(7) : raw;
+}
+
+function formatCommandForAudit(toolName: string, args: Record<string, unknown>): string | undefined {
+  if (toolName === "exec_command" || toolName === "exec_local_command") {
+    const cmd = typeof args.command === "string" ? args.command : "";
+    const cwd = typeof args.cwd === "string" && args.cwd.trim() ? ` (cwd: ${args.cwd.trim()})` : "";
+    return cmd ? truncateText(`${cmd}${cwd}`, 500) : undefined;
+  }
+  if (toolName === "list_files" || toolName === "read_remote_file" || toolName === "write_remote_file") {
+    const remotePath = typeof args.path === "string" ? args.path : "/";
+    return `${toolName} ${remotePath}`;
+  }
+  if (toolName === "upload_file" || toolName === "download_file") {
+    const localPath = typeof args.localPath === "string" ? args.localPath : "";
+    const remotePath = typeof args.remotePath === "string" ? args.remotePath : "";
+    return toolName === "upload_file" ? `${localPath} -> ${remotePath}` : `${remotePath} -> ${localPath}`;
+  }
+  const keys = Object.keys(args);
+  return keys.length > 0 ? truncateText(JSON.stringify(args), 500) : undefined;
+}
+
+function formatResultPreview(data: unknown): string {
+  if (typeof data === "string") {
+    return truncateText(data, MAX_AUDIT_RESULT_CHARS);
+  }
+  if (data && typeof data === "object" && !Array.isArray(data)) {
+    const record = data as Record<string, unknown>;
+    if ("exitCode" in record && ("stdout" in record || "stderr" in record)) {
+      const parts: string[] = [`exitCode=${String(record.exitCode)}`];
+      if (record.timedOut === true) parts.push("timedOut=true");
+      const stdout = typeof record.stdout === "string" ? record.stdout.trim() : "";
+      const stderr = typeof record.stderr === "string" ? record.stderr.trim() : "";
+      if (stdout) parts.push(`stdout:\n${stdout}`);
+      if (stderr) parts.push(`stderr:\n${stderr}`);
+      return truncateText(parts.join("\n"), MAX_AUDIT_RESULT_CHARS);
+    }
+  }
+  try {
+    return truncateText(JSON.stringify(data), MAX_AUDIT_RESULT_CHARS);
+  } catch {
+    return truncateText(String(data), MAX_AUDIT_RESULT_CHARS);
+  }
+}
 
 interface JsonRpcRequest {
   jsonrpc?: string;
@@ -294,13 +355,39 @@ export function createAgentBridgeMcpServer(deps: {
 }): AgentBridgeMcpServer {
   let server: Server | null = null;
   let boundPort: number | null = null;
+  const sessionClients = new Map<string, string>();
+  const ipClients = new Map<string, string>();
+  let lastClientName: string | null = null;
+
+  function resolveCallerLabel(req: IncomingMessage): string {
+    const remoteIp = normalizeRemoteAddress(req.socket?.remoteAddress);
+    const sessionId = typeof req.headers["mcp-session-id"] === "string" ? req.headers["mcp-session-id"].trim() : "";
+    const explicitHeader = typeof req.headers["x-mcp-client"] === "string" ? req.headers["x-mcp-client"].trim() : "";
+    const userAgent = typeof req.headers["user-agent"] === "string" ? req.headers["user-agent"].trim() : "";
+    const clientName =
+      explicitHeader ||
+      (sessionId ? sessionClients.get(sessionId) : undefined) ||
+      ipClients.get(remoteIp) ||
+      lastClientName ||
+      (userAgent ? userAgent.slice(0, 64) : "");
+    return clientName ? `${clientName} (${remoteIp})` : remoteIp;
+  }
 
   async function executeToolCall(
     name: string,
     rawArgs: Record<string, unknown>,
-  ): Promise<{ result: ReturnType<typeof toolTextResult>; hostName: string | null; summary: string; ok: boolean; error?: string }> {
+  ): Promise<{
+    result: ReturnType<typeof toolTextResult>;
+    hostName: string | null;
+    summary: string;
+    command?: string;
+    resultPreview?: string;
+    ok: boolean;
+    error?: string;
+  }> {
     const config = deps.getConfig();
     const hosts = deps.remote.listHosts();
+    const commandText = formatCommandForAudit(name, rawArgs);
 
     try {
       switch (name) {
@@ -310,6 +397,8 @@ export function createAgentBridgeMcpServer(deps: {
             result: toolTextResult({ hosts: visible }),
             hostName: null,
             summary: `Listed ${visible.length} host(s)`,
+            command: commandText,
+            resultPreview: formatResultPreview({ hosts: visible.map((h) => h.name) }),
             ok: true,
           };
         }
@@ -333,6 +422,8 @@ export function createAgentBridgeMcpServer(deps: {
             result: toolTextResult(output),
             hostName: host.name,
             summary: command.slice(0, 120),
+            command: commandText,
+            resultPreview: formatResultPreview(output),
             ok: true,
           };
         }
@@ -349,6 +440,8 @@ export function createAgentBridgeMcpServer(deps: {
             result: toolTextResult({ path: remotePath, entries }),
             hostName: host.name,
             summary: `list ${remotePath}`,
+            command: commandText,
+            resultPreview: `${entries.length} entries in ${remotePath}`,
             ok: true,
           };
         }
@@ -366,6 +459,8 @@ export function createAgentBridgeMcpServer(deps: {
             result: toolTextResult(file),
             hostName: host.name,
             summary: `read ${remotePath}`,
+            command: commandText,
+            resultPreview: `${file.bytes}B${file.truncated ? " (truncated)" : ""}`,
             ok: true,
           };
         }
@@ -385,6 +480,8 @@ export function createAgentBridgeMcpServer(deps: {
             result: toolTextResult({ ok: true, path: remotePath, ...written }),
             hostName: host.name,
             summary: `write ${remotePath} (${written.bytes}B)`,
+            command: commandText,
+            resultPreview: `wrote ${written.bytes}B to ${remotePath}`,
             ok: true,
           };
         }
@@ -402,6 +499,8 @@ export function createAgentBridgeMcpServer(deps: {
             result: toolTextResult({ ok: true, ...transferred }),
             hostName: host.name,
             summary: `upload -> ${remotePath}`,
+            command: commandText,
+            resultPreview: formatResultPreview(transferred),
             ok: true,
           };
         }
@@ -419,6 +518,8 @@ export function createAgentBridgeMcpServer(deps: {
             result: toolTextResult({ ok: true, ...transferred }),
             hostName: host.name,
             summary: `download ${remotePath}`,
+            command: commandText,
+            resultPreview: formatResultPreview(transferred),
             ok: true,
           };
         }
@@ -432,6 +533,8 @@ export function createAgentBridgeMcpServer(deps: {
             result: toolTextResult(info),
             hostName: "local",
             summary: `Listed ${info.shells.filter((s) => s.available).length} local shell(s)`,
+            command: commandText,
+            resultPreview: `platform=${info.platform}, default=${info.defaultShell}, shells=${info.shells.filter((s) => s.available).map((s) => s.id).join(",")}`,
             ok: true,
           };
         }
@@ -457,6 +560,8 @@ export function createAgentBridgeMcpServer(deps: {
             result: toolTextResult(output),
             hostName: `local:${output.shell}`,
             summary: command.slice(0, 120),
+            command: commandText,
+            resultPreview: formatResultPreview(output),
             ok: true,
           };
         }
@@ -471,6 +576,8 @@ export function createAgentBridgeMcpServer(deps: {
         result: toolTextResult(message, true),
         hostName: requestedHost,
         summary: `${name} failed`,
+        command: commandText,
+        resultPreview: truncateText(message, MAX_AUDIT_RESULT_CHARS),
         ok: false,
         error: message,
       };
@@ -512,6 +619,20 @@ export function createAgentBridgeMcpServer(deps: {
     }
 
     if (method === "initialize") {
+      const clientInfo = parsed.params?.clientInfo;
+      if (clientInfo && typeof clientInfo === "object" && !Array.isArray(clientInfo)) {
+        const info = clientInfo as Record<string, unknown>;
+        const name = typeof info.name === "string" ? info.name.trim() : "";
+        const version = typeof info.version === "string" ? info.version.trim() : "";
+        if (name) {
+          const formatted = version ? `${name}/${version}` : name;
+          lastClientName = formatted;
+          const remoteIp = normalizeRemoteAddress(req.socket?.remoteAddress);
+          ipClients.set(remoteIp, formatted);
+          const sessionId = typeof req.headers["mcp-session-id"] === "string" ? req.headers["mcp-session-id"].trim() : "";
+          if (sessionId) sessionClients.set(sessionId, formatted);
+        }
+      }
       sendJson(res, 200, {
         jsonrpc: "2.0",
         id,
@@ -549,13 +670,17 @@ export function createAgentBridgeMcpServer(deps: {
           : {};
 
       const startedAt = Date.now();
+      const caller = resolveCallerLabel(req);
       const outcome = await executeToolCall(toolName, rawArgs);
       deps.onAudit({
         id: randomUUID(),
         timestamp: startedAt,
         tool: toolName || "unknown",
+        caller,
         hostName: outcome.hostName,
         summary: outcome.summary,
+        ...(outcome.command ? { command: outcome.command } : {}),
+        ...(outcome.resultPreview ? { resultPreview: outcome.resultPreview } : {}),
         ok: outcome.ok,
         durationMs: Date.now() - startedAt,
         ...(outcome.error ? { error: outcome.error } : {}),
