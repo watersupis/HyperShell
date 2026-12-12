@@ -52,6 +52,7 @@ export interface OpenSessionInput {
   autoReconnect?: boolean;
   maxReconnectAttempts?: number;
   reconnectBaseInterval?: number;
+  startupCommand?: string;
   /** True when this tab will immediately attach to tmux. Suppresses shell integration. */
   tmuxAttach?: boolean;
 }
@@ -297,7 +298,7 @@ export function createSessionManager(
     return (
       !session.startupCommandSent &&
       session.input.transport === "local" &&
-      Boolean(session.input.localOptions?.startupCommand)
+      Boolean(session.input.startupCommand ?? session.input.localOptions?.startupCommand)
     );
   }
 
@@ -333,7 +334,7 @@ export function createSessionManager(
       }
 
       current.startupCommandSent = true;
-      current.transport.write(`${current.input.localOptions?.startupCommand ?? ""}\r`);
+      current.transport.write(`${current.input.startupCommand ?? current.input.localOptions?.startupCommand ?? ""}\r`);
     }, SHELL_INTEGRATION_QUIET_MS);
   }
 
@@ -509,6 +510,8 @@ export function createSessionManager(
       sshOptions: input.sshOptions,
       serialOptions: input.serialOptions,
       telnetOptions: input.telnetOptions,
+      localOptions: input.localOptions,
+      startupCommand: input.startupCommand,
     });
 
     const newUnsubscribe = newTransport.onEvent((e) => {
@@ -545,7 +548,8 @@ export function createSessionManager(
         sshOptions: input.sshOptions,
         serialOptions: input.serialOptions,
         telnetOptions: input.telnetOptions,
-        localOptions: input.localOptions
+        localOptions: input.localOptions,
+        startupCommand: input.startupCommand
       });
 
       const unsubscribe = transport.onEvent((event) => {

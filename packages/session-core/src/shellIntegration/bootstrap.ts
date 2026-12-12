@@ -21,6 +21,10 @@
 const BOOTSTRAP = [
   'if [ -z "${__HS_SI:-}" ]; then',
   '__HS_SI=1;',
+  // Color the existing shell prompt, then reset before the command line is
+  // entered. Bash's \[...\] markers keep readline's cursor positioning correct.
+  'if [ -n "${ZSH_VERSION:-}" ] && [ -z "${__HS_PROMPT_STYLE:-}" ]; then __HS_PROMPT_STYLE=1; PS1="%F{cyan}%B${PS1}%b%f"; fi;',
+  'if [ -n "${BASH_VERSION:-}" ] && [ -z "${__HS_PROMPT_STYLE:-}" ]; then __HS_PROMPT_STYLE=1; PS1="\\[\\e[1;36m\\]${PS1}\\[\\e[0m\\]"; fi;',
   'if [ -n "${ZSH_VERSION:-}" ]; then',
   'autoload -Uz add-zsh-hook;',
   `__hs_pre() { printf '\\033]0;%s\\007' "\${1%% *}"; };`,

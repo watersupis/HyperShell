@@ -9,6 +9,9 @@ import type { HostFormValue, HostUiRecord } from "@hypershell/shared";
 
 export const sshUiContribution: PluginUiContribution = {
   id: "ssh",
+  getSessionOpenData: (tab) => typeof tab.pluginData?.sftpWorkingDirectory === "string"
+    ? { sftpWorkingDirectory: tab.pluginData.sftpWorkingDirectory }
+    : undefined,
   loadOverlay: () =>
     import("./ui/SshPluginOverlay").then((module) => ({ default: module.SshPluginOverlay })),
   getHostActions: ({ host }) => [{

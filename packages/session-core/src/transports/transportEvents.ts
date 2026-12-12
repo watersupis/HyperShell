@@ -101,6 +101,8 @@ export type OpenSessionRequest = {
   serialOptions?: SerialConnectionOptions;
   telnetOptions?: TelnetConnectionOptions;
   localOptions?: LocalConnectionOptions;
+  /** A transport-owned command to run once the shell reaches its first prompt. */
+  startupCommand?: string;
 };
 
 export type SessionTransportFactory = (request: OpenSessionRequest) => TransportHandle;

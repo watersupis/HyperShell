@@ -6,6 +6,8 @@ import type {
 import { editorWindowManager } from "../windows/editorWindowManager";
 import { attachWindowSecurityGuards } from "../windows/windowSecurity";
 import type { TrayWindowLike } from "../windows/tray/createTray";
+import { logStartupStage } from "./startupLogger";
+import { performance } from "node:perf_hooks";
 
 interface ElectronAppLike {
   whenReady(): Promise<void>;
@@ -34,6 +36,7 @@ export interface MainProcessLifecycleDeps {
   createHostMonitor: () => HostMonitorLike;
   registerIpc: (ipcMain: IpcMainLike, options: RegisterIpcOptions) => () => void;
   getRendererUrl: () => string;
+  onWindowReadyToShow?: () => void;
 }
 
 export interface MainProcessLifecycle {
@@ -84,9 +87,32 @@ export function createMainProcessLifecycle(
     loadURL(url: string): Promise<void> | void;
   } {
     const window = deps.createMainWindow();
+    const rendererUrlStartedAt = performance.now();
     const rendererUrl = deps.getRendererUrl();
+    logStartupStage("window.renderer-url-resolved", performance.now() - rendererUrlStartedAt);
+    const securityStartedAt = performance.now();
     attachWindowSecurityGuards(window as unknown as Electron.BrowserWindow, rendererUrl);
+    logStartupStage("window.security-configured", performance.now() - securityStartedAt);
+    const rendererLoadStartedAt = performance.now();
+    const webContents = window.webContents as unknown as import("electron").WebContents;
+    webContents.once("did-finish-load", () => {
+      logStartupStage("renderer.loaded", performance.now() - rendererLoadStartedAt);
+    });
+    webContents.once("dom-ready", () => {
+      logStartupStage("renderer.dom-ready", performance.now() - rendererLoadStartedAt);
+    });
+    (window as unknown as Electron.BrowserWindow).once("ready-to-show", () => {
+      logStartupStage("window.ready-to-show", performance.now() - rendererLoadStartedAt);
+      deps.onWindowReadyToShow?.();
+    });
+    webContents.once("did-fail-load", (_event, errorCode, errorDescription, validatedURL, isMainFrame) => {
+      if (isMainFrame) {
+        logStartupStage(`renderer.load.failed:${errorCode}:${errorDescription}:${validatedURL}`);
+      }
+    });
+    const loadStartedAt = performance.now();
     void window.loadURL(rendererUrl);
+    logStartupStage("window.load-url-dispatched", performance.now() - loadStartedAt);
     mainWindow = window;
     return window;
   }
@@ -124,7 +150,10 @@ export function createMainProcessLifecycle(
   }
 
   async function bootstrap(): Promise<void> {
+    const bootstrapStartedAt = performance.now();
+    const readyStartedAt = performance.now();
     await deps.app.whenReady();
+    logStartupStage("electron.ready", performance.now() - readyStartedAt);
 
     if (!isWired) {
       deps.app.on("activate", activate);
@@ -142,6 +171,7 @@ export function createMainProcessLifecycle(
 
     isCleaningUp = false;
 
+    const ipcStartedAt = performance.now();
     unregisterIpc = deps.registerIpc(deps.ipcMain, {
       emitSessionEvent: (event: unknown) => {
         sendToMainWindow(ipcChannels.session.event, event);
@@ -159,14 +189,23 @@ export function createMainProcessLifecycle(
         sendToMainWindow(ipcChannels.projectLogs.event, event);
       },
     });
-    hostMonitor = deps.createHostMonitor();
+    logStartupStage("ipc.registered", performance.now() - ipcStartedAt);
 
+    const hostMonitorStartedAt = performance.now();
+    hostMonitor = deps.createHostMonitor();
+    logStartupStage("host-monitor.created", performance.now() - hostMonitorStartedAt);
+
+    const windowStartedAt = performance.now();
     const window = createAndLoadMainWindow();
+    logStartupStage("renderer.load.dispatched", performance.now() - windowStartedAt);
     editorWindowManager.setParentWindow(window as unknown as import("electron").BrowserWindow);
     editorWindowManager.setRendererUrl(deps.getRendererUrl());
     mainTray = deps.createTray(window);
+    logStartupStage("tray.created");
     hostMonitor.start();
+    logStartupStage("host-monitor.started");
     isBootstrapped = true;
+    logStartupStage("lifecycle.finished", performance.now() - bootstrapStartedAt);
   }
 
   return {

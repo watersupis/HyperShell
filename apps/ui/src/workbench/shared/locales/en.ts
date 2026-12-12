@@ -374,6 +374,7 @@ export const messages: Record<string, string> = {
   "Connection History": "Connection History",
   "Properties": "Properties",
   "Open SFTP at current directory": "Open SFTP at current directory",
+  "Open Terminal Here": "Open Terminal Here",
   "Waiting for the remote shell to report its current directory": "Waiting for the remote shell to report its current directory",
   "SFTP already open — click to navigate to current directory": "SFTP already open — click to navigate to current directory",
   "Opened existing SFTP browser at current directory": "Opened existing SFTP browser at current directory",

@@ -36,6 +36,7 @@ export interface RemotePaneProps {
   onCopy?: (paths: string[]) => void;
   onCut?: (paths: string[]) => void;
   onPaste?: (targetDirectory?: string) => void;
+  onOpenTerminal?: (path: string) => void;
   canPaste?: boolean;
   isActive: boolean;
   onActivate: () => void;
@@ -87,6 +88,7 @@ export function RemotePane({
   onCopy = () => {},
   onCut = () => {},
   onPaste = () => {},
+  onOpenTerminal,
   canPaste = false,
   isActive,
   onActivate,
@@ -251,6 +253,7 @@ export function RemotePane({
     if (contextMenu.entry) {
       const entry = contextMenu.entry;
       return [
+        ...(onOpenTerminal ? [{ label: t("Open Terminal Here"), action: () => onOpenTerminal(entry.isDirectory ? entry.path : remotePath) }] : []),
         {
           label: t("Open"),
           action: () => handleNavigate(entry.path),
@@ -326,6 +329,7 @@ export function RemotePane({
     }
 
     return [
+      ...(onOpenTerminal ? [{ label: t("Open Terminal Here"), action: () => onOpenTerminal(remotePath) }] : []),
       {
         label: t("Paste"),
         action: () => onPaste(remotePath),
@@ -340,7 +344,7 @@ export function RemotePane({
       { label: "", action: () => {}, separator: true },
       { label: t("Bookmark This Folder"), action: () => onBookmark(remotePath) }
     ];
-  }, [canPaste, contextMenu, handleNavigate, host, loadDirectory, onBookmark, onCopy, onCut, onDelete, onEdit, onMkdir, onPaste, onProperties, onRename, onTransfer, remotePath, remoteSelection, t]);
+  }, [canPaste, contextMenu, handleNavigate, host, loadDirectory, onBookmark, onCopy, onCut, onDelete, onEdit, onMkdir, onOpenTerminal, onPaste, onProperties, onRename, onTransfer, remotePath, remoteSelection, t]);
 
   return (
     <div

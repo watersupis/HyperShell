@@ -568,7 +568,8 @@ export interface PluginUiContribution {
   getWorkspaceTabProps?: (
     tab: PluginWorkspaceTab,
     isActive: boolean,
-    onClose: () => void
+    onClose: () => void,
+    context?: { openTab(tab: PluginTabRequest): void }
   ) => Record<string, unknown>;
   getTabPresentation?: (tab: PluginWorkspaceTab) => PluginTabPresentation;
   getSessionOpenData?: (tab: PluginWorkspaceTab) => Record<string, unknown> | undefined;

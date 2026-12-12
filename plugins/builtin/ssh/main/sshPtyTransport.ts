@@ -132,6 +132,7 @@ export function createSshSessionTransport(request: OpenSessionRequest, spawnPty:
     password: options.password,
     proxyJump: options.proxyJump,
     keepAliveSeconds: options.keepAliveSeconds,
+    remoteCommand: request.startupCommand,
     extraArgs: ["-o", "LogLevel=DEBUG1", "-v", "-E", debugLogPath],
     envVars: options.envVars,
   }, { spawnPty });

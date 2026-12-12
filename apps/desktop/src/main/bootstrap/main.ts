@@ -27,9 +27,11 @@ import { createTray } from "../windows/tray/createTray";
 import { createMainWindow } from "../windows/createMainWindow";
 import { assertAllowedRendererUrl } from "../windows/windowSecurity";
 import { createMainProcessLifecycle } from "./mainLifecycle";
+import { logStartupStage } from "./startupLogger";
 import { clearAll as clearCredentialCache } from "../platform/security/credentialCache";
 import { getOrCreateHostsRepo } from "../platform/storage/hostsRepositoryService";
 import { getOrCreateDatabase } from "../platform/storage/database";
+import { performance } from "node:perf_hooks";
 
 const SESSION_RECOVERY_SAVE_INTERVAL_MS = 30_000;
 
@@ -37,6 +39,7 @@ let savedSessionRepository:
   | ReturnType<typeof createSavedSessionRepositoryFromDatabase>
   | null = null;
 let sessionRecoveryTimer: ReturnType<typeof setInterval> | null = null;
+let autoBackupScheduled = false;
 
 function getSavedSessionRepository():
   | ReturnType<typeof createSavedSessionRepositoryFromDatabase>
@@ -127,14 +130,39 @@ const mainProcessLifecycle = createMainProcessLifecycle({
   createTray,
   createHostMonitor,
   registerIpc,
-  getRendererUrl
+  getRendererUrl,
+  onWindowReadyToShow: () => {
+    if (autoBackupScheduled) return;
+    autoBackupScheduled = true;
+    // The backup reads and copies SQLite data. Let the first window render and
+    // settle before starting that work so it cannot compete with initial paint.
+    const backupTimer = setTimeout(() => {
+      const backupStartedAt = performance.now();
+      logStartupStage("auto-backup.started");
+      void performAutoBackup().then(() => {
+        logStartupStage("auto-backup.finished", performance.now() - backupStartedAt);
+      }).catch((error) => {
+        logStartupStage("auto-backup.failed", performance.now() - backupStartedAt);
+        console.warn("[hypershell] Auto-backup failed:", error);
+      });
+    }, 1000);
+    backupTimer.unref();
+  },
 });
 
 async function bootstrap(): Promise<void> {
+  logStartupStage("bootstrap.begin");
+  const menuStartedAt = performance.now();
   createAppMenu();
-  await performAutoBackup();
+  logStartupStage("app-menu.created", performance.now() - menuStartedAt);
+
+  const lifecycleStartedAt = performance.now();
   await mainProcessLifecycle.bootstrap();
+  logStartupStage("lifecycle.bootstrap.finished", performance.now() - lifecycleStartedAt);
+
+  const updateStartedAt = performance.now();
   getUpdateService().start();
+  logStartupStage("update-service.started", performance.now() - updateStartedAt);
 
   if (!sessionRecoveryTimer) {
     sessionRecoveryTimer = setInterval(

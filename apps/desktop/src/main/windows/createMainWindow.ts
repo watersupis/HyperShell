@@ -4,6 +4,8 @@ import { ipcChannels } from "@hypershell/shared";
 import { getOrCreateSettingsRepo } from "../platform/storage/hostsRepositoryService";
 import { sessionManager } from "../platform/process/sessionRuntime";
 import { resolveAppIconPath } from "./resolveAppIconPath";
+import { performance } from "node:perf_hooks";
+import { logStartupStage } from "../bootstrap/startupLogger";
 
 interface WindowState {
   x?: number;
@@ -78,8 +80,11 @@ function hasPositiveOverlap(outer: Electron.Rectangle, inner: Electron.Rectangle
 }
 
 function isVisibleOnDisplay(bounds: Electron.Rectangle): boolean {
-  const matchingDisplay = screen.getDisplayMatching(bounds);
-  return hasPositiveOverlap(bounds, matchingDisplay.workArea);
+  // getDisplayMatching performs a native nearest-display search. On Windows
+  // its first call can block the main process while display topology is
+  // initialized, so use Electron's cached display list and the same overlap
+  // check directly.
+  return screen.getAllDisplays().some((display) => hasPositiveOverlap(bounds, display.workArea));
 }
 
 function saveWindowState(bounds: Electron.Rectangle, isMaximized: boolean): void {
@@ -113,10 +118,16 @@ function getCloseConfirmationSettings(): { enabled: boolean } {
 }
 
 export function createMainWindow(): BrowserWindow {
+  const setupStartedAt = performance.now();
   const preloadPath = path.join(__dirname, "..", "preload", "index.cjs");
+  const iconStartedAt = performance.now();
   const iconPath = resolveAppIconPath();
+  logStartupStage("window.icon-resolved", performance.now() - iconStartedAt);
+  const stateStartedAt = performance.now();
   const state = loadWindowState();
+  logStartupStage("window.state-loaded", performance.now() - stateStartedAt);
 
+  const optionsStartedAt = performance.now();
   const windowOptions: Electron.BrowserWindowConstructorOptions = {
     width: DEFAULT_WIDTH,
     height: DEFAULT_HEIGHT,
@@ -149,15 +160,20 @@ export function createMainWindow(): BrowserWindow {
       width: state.width,
       height: state.height
     };
+    const visibilityCheckStartedAt = performance.now();
     if (isVisibleOnDisplay(bounds)) {
       windowOptions.width = state.width;
       windowOptions.height = state.height;
       windowOptions.x = state.x;
       windowOptions.y = state.y;
     }
+    logStartupStage("window.display-visibility-checked", performance.now() - visibilityCheckStartedAt);
   }
+  logStartupStage("window.options-prepared", performance.now() - optionsStartedAt);
 
+  const constructorStartedAt = performance.now();
   const win = new BrowserWindow(windowOptions);
+  logStartupStage("window.constructed", performance.now() - constructorStartedAt);
 
   if (state.isMaximized) {
     win.maximize();
@@ -237,5 +253,6 @@ export function createMainWindow(): BrowserWindow {
     win.webContents.send(ipcChannels.app.closeConfirmation, { count });
   });
 
+  logStartupStage("window.setup-finished", performance.now() - setupStartedAt);
   return win;
 }

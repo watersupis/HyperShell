@@ -26,6 +26,7 @@ export interface SftpDualPaneProps {
   onCut: (paths: string[]) => void;
   onPaste: (targetDirectory?: string) => void;
   onMove: (paths: string[], targetDirectory: string, pane: "local" | "remote") => void;
+  onOpenTerminal?: (path: string) => void;
   canPaste: boolean;
   filterInputRef: React.RefObject<HTMLInputElement | null>;
 }
@@ -47,6 +48,7 @@ export function SftpDualPane({
   onCut,
   onPaste,
   onMove,
+  onOpenTerminal,
   canPaste,
   filterInputRef
 }: SftpDualPaneProps) {
@@ -269,6 +271,7 @@ export function SftpDualPane({
           onTransfer={onDownload}
           onUpload={onUpload}
           onMove={(paths, target) => onMove(paths, target, "remote")}
+          onOpenTerminal={onOpenTerminal}
           onEdit={onEdit}
           onExtract={onExtract}
           onProperties={onProperties}

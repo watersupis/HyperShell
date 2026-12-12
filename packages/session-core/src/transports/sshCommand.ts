@@ -11,6 +11,7 @@ export interface SshConnectionProfile {
   proxyJump?: string;
   keepAliveSeconds?: number;
   requestTty?: boolean;
+  remoteCommand?: string;
   extraArgs?: string[];
   envVars?: Record<string, string>;
 }
@@ -43,6 +44,7 @@ export function buildSshArgs(profile: SshConnectionProfile): string[] {
   if (profile.extraArgs?.length) args.push(...profile.extraArgs);
 
   args.push(profile.username ? `${profile.username}@${profile.hostname}` : profile.hostname);
+  if (profile.remoteCommand) args.push(profile.remoteCommand);
   return args;
 }
 

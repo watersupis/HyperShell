@@ -1,4 +1,6 @@
 import { app, shell } from "electron";
+import { existsSync } from "node:fs";
+import path from "node:path";
 
 import type { UpdateState, UpdateStatus } from "@hypershell/shared";
 
@@ -23,7 +25,7 @@ export interface UpdateServiceDeps {
   getVersion: () => string;
   emit: (state: UpdateState) => void;
   logger?: Pick<Console, "warn" | "error">;
-  getUpdater?: () => UpdaterLike;
+  getUpdater?: () => UpdaterLike | null;
   fetchFn?: typeof fetch;
   releaseApiUrl?: string;
   openExternal?: (url: string) => void;
@@ -89,6 +91,9 @@ export function createUpdateService(deps: UpdateServiceDeps): UpdateService {
     }
     if (!updater) {
       updater = deps.getUpdater();
+      if (!updater) {
+        return null;
+      }
       wireUpdater(updater);
     }
     return updater;
@@ -227,6 +232,11 @@ export function getUpdateService(): UpdateService {
     emit: (state) => stateEmitter(state),
     logger: console,
     getUpdater: () => {
+      // electron-builder creates this metadata for installable packages. A
+      // `--dir` win-unpacked build has no update feed and cannot self-update.
+      if (!existsSync(path.join(process.resourcesPath, "app-update.yml"))) {
+        return null;
+      }
       // electron-updater is CommonJS and external to the esbuild bundle;
       // require it lazily so dev/test never loads it.
       const updaterModule = require("electron-updater") as {
