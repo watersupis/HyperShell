@@ -25,7 +25,7 @@ pnpm plugin:pack -- plugins/external/process-manager
 pnpm --filter @hypershell/desktop dev
 ```
 
-Install `.packages/com.hypershell.process-manager-<version>.hspkg` from
+Install `plugins/.packages/org.hypershell.process-manager-<version>.hspkg` from
 **Settings > Plugins**, grant only the required permissions, then open a remote
 SSH session and select the plugin from the terminal toolbar. Rebuild, repackage,
 and install/update after source changes.
@@ -59,7 +59,7 @@ pnpm --filter @hypershell/desktop dev
 ```
 
 在“设置 > 插件”安装
-`.packages/com.hypershell.process-manager-<version>.hspkg` 并仅授予所需权限；打开
+`plugins/.packages/org.hypershell.process-manager-<version>.hspkg` 并仅授予所需权限；打开
 远程 SSH 会话后，从终端工具栏选择该插件。修改源码后需重新构建、打包并安装/更新。
 
 功能事实以 `plugin.json`、`src/` 和[插件目录](../../../wiki/guide/user/features.md)为准。

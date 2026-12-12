@@ -42,6 +42,7 @@ const storageIdentifierSchema = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,
 type ExternalPluginServices = {
   sessionManager: SessionManager;
   getDatabase: () => SqliteDatabase;
+  execHostCommand?: (hostId: string, command: string, options?: { timeoutMs?: number }) => Promise<string>;
 };
 
 export function registerExternalPluginsIpc(
@@ -64,14 +65,14 @@ export function registerExternalPluginsIpc(
 ): void {
   const manager = createExternalPluginManager(rootDirectory);
   const internalPluginIds = new Set(internalPluginCatalog.map((plugin) => plugin.id));
-  const replacedExternalPluginIds = new Set(["com.hypershell.quick-command-center"]);
+  const replacedExternalPluginIds = new Set(["com.hypershell.quick-command-center", "org.hypershell.quick-command-center"]);
   const recentInvocations = new Map<string, number[]>();
   const pendingPackages = new Map<string, { path: string; pluginId: string; senderId: number; expiresAt: number }>();
   ipc.handle(ipcChannels.plugins.list, async () => {
     const installed = await manager.list();
     const replaced = installed.filter(({ manifest }) => replacedExternalPluginIds.has(manifest.id));
     if (replaced.length > 0) {
-      enableInternalPlugin(services.getDatabase(), "com.hypershell.quick-command-center");
+      enableInternalPlugin(services.getDatabase(), "quick-command-center");
     }
     await Promise.all(replaced.map(({ manifest }) => manager.uninstall(manifest.id)));
     return installed.filter(({ manifest }) => !replacedExternalPluginIds.has(manifest.id));
@@ -208,14 +209,22 @@ export function registerExternalPluginsIpc(
       if (request.args.length < 2 || request.args.length > 3) throw new Error("Invalid systems.inspect arguments");
       const [rawSessionId, rawOperation, rawTarget] = request.args;
       const sessionId = sessionIdSchema.parse(rawSessionId);
-      const operation = z.enum(["processes", "ports", "docker", "images", "volumes", "networks", "compose", "metrics", "disk-details", "terminate-process", "renice-process", "start-container", "stop-container"]).parse(rawOperation);
+      const operation = z.enum(["processes", "ports", "process-details", "docker", "images", "volumes", "networks", "compose", "metrics", "disk-details", "terminate-process", "renice-process", "start-container", "stop-container"]).parse(rawOperation);
       const target = rawTarget === undefined ? undefined : z.string().max(128).parse(rawTarget);
       const requiredPermission = operation === "metrics" || operation === "disk-details" ? "monitoring.read"
         : operation === "terminate-process" || operation === "renice-process" ? "processes.terminate"
-          : operation === "start-container" || operation === "stop-container" ? "docker.manage"
+          : ["docker", "images", "volumes", "networks", "compose", "start-container", "stop-container"].includes(operation) ? "docker.manage"
             : "processes.read";
+      const isHostTarget = sessionId.startsWith("host:");
+      const hostTargetId = isHostTarget ? sessionId.slice("host:".length) : null;
+      const allowHostTarget = isHostTarget && (operation === "metrics" || operation === "disk-details");
       if (!plugin.grantedPermissions.includes(requiredPermission)) throw new Error(`Plugin lacks permission: ${requiredPermission}`);
-      if (!activeSessions.some((session) => session.id === sessionId)) throw new Error("Target SSH session is not connected");
+      const matchingSession = allowHostTarget
+        ? activeSessions.find((session) => session.hostId === hostTargetId)
+        : activeSessions.find((session) => session.id === sessionId);
+      if (!matchingSession && !(allowHostTarget && hostTargetId && services.execHostCommand && hosts.some((h) => h.id === hostTargetId))) {
+        throw new Error("Target SSH session is not connected");
+      }
 
       let command: string;
       switch (operation) {
@@ -223,7 +232,15 @@ export function registerExternalPluginsIpc(
           command = "ps -eo pid=,user=,%cpu=,%mem=,etime=,args= --sort=-%cpu | head -n 201";
           break;
         case "ports":
-          command = "ss -lntup 2>/dev/null || netstat -lntup 2>/dev/null || true";
+          command = "ss -H -lntup 2>/dev/null || ss -lntup 2>/dev/null || netstat -lntup 2>/dev/null || true";
+          break;
+        case "process-details":
+          {
+            const match = target?.match(/^(\d{1,10})$/);
+            if (!match || Number(match[1]) < 1) throw new Error("Invalid process ID");
+            const pid = Number(match[1]);
+            command = `pid=${pid}; cwd=$(readlink -f "/proc/$pid/cwd" 2>/dev/null || pwdx "$pid" 2>/dev/null | sed 's/^[0-9]*: //'); exe=$(readlink -f "/proc/$pid/exe" 2>/dev/null); usr=$(ps -p "$pid" -o user= 2>/dev/null | xargs); comm=$(ps -p "$pid" -o comm= 2>/dev/null | xargs); args=$(ps -p "$pid" -o args= 2>/dev/null); printf 'PID=%s\\nUSER=%s\\nCOMM=%s\\nCWD=%s\\nEXE=%s\\nARGS=%s\\n' "$pid" "$usr" "$comm" "$cwd" "$exe" "$args"`;
+          }
           break;
         case "docker":
           command = "docker ps -a --no-trunc --format '{{json .}}' 2>&1";
@@ -266,7 +283,10 @@ export function registerExternalPluginsIpc(
           command = `docker ${operation === "start-container" ? "start" : "stop"} ${target} 2>&1`;
           break;
       }
-      return services.sessionManager.execCommand(sessionId, command, { timeoutMs: operation === "metrics" ? 7000 : 12000 });
+      if (matchingSession) {
+        return services.sessionManager.execCommand(matchingSession.id, command, { timeoutMs: operation === "metrics" ? 7000 : 12000 });
+      }
+      return services.execHostCommand!(hostTargetId!, command, { timeoutMs: 12000 });
     }
 
     if (request.method === "sessions.active") {

@@ -43,7 +43,7 @@ describe("Quick Command Center plugin", () => {
   });
 
   it("claims and clears legacy snippets without seeding sample commands", async () => {
-    rows.set("com.hypershell.quick-command-center:snippets:old-command", {
+    rows.set("quick-command-center:snippets:old-command", {
       id: "old-command",
       name: "Old command",
       body: "echo old",
@@ -61,17 +61,17 @@ describe("Quick Command Center plugin", () => {
     });
 
     expect(storage.claimLegacy).toHaveBeenCalledWith(
-      "com.hypershell.quick-command-center",
+      "quick-command-center",
       "hypershell.command-snippets.v1",
       "snippets",
     );
-    const listed = await methods.get("com.hypershell.quick-command-center.commands.list")?.(undefined) as unknown[];
+    const listed = await methods.get("quick-command-center.commands.list")?.(undefined) as unknown[];
     expect(listed).toHaveLength(0);
-    expect(storage.get("com.hypershell.quick-command-center", "state", "initial-commands-cleared-v1")?.value).toBe(true);
-    expect(methods.get("com.hypershell.quick-command-center.knowledgeBase.list")?.(undefined)).toHaveLength(3679);
-    expect(() => methods.get("com.hypershell.quick-command-center.commands.save")?.({ id: "fig-git-status", name: "x", body: "x" })).toThrow("read-only");
-    expect(() => methods.get("com.hypershell.quick-command-center.commands.remove")?.({ id: "fig-git-status" })).toThrow("read-only");
-    expect(await methods.get("com.hypershell.quick-command-center.knowledgeBase.status")?.(undefined)).toMatchObject({
+    expect(storage.get("quick-command-center", "state", "initial-commands-cleared-v1")?.value).toBe(true);
+    expect(methods.get("quick-command-center.knowledgeBase.list")?.(undefined)).toHaveLength(3679);
+    expect(() => methods.get("quick-command-center.commands.save")?.({ id: "fig-git-status", name: "x", body: "x" })).toThrow("read-only");
+    expect(() => methods.get("quick-command-center.commands.remove")?.({ id: "fig-git-status" })).toThrow("read-only");
+    expect(await methods.get("quick-command-center.knowledgeBase.status")?.(undefined)).toMatchObject({
       version: "aef52acff84c45edde61ae610cc2c964802b9a38",
       entryCount: 3679,
       license: "MIT",
@@ -91,25 +91,25 @@ describe("Quick Command Center plugin", () => {
       },
     });
 
-    const saved = methods.get("com.hypershell.quick-command-center.commands.save")?.({
+    const saved = methods.get("quick-command-center.commands.save")?.({
       id: "deploy-prod",
       name: "Deploy production",
       body: "./deploy.sh production",
       group: "Deployment",
     });
     expect(saved).toMatchObject({ id: "deploy-prod", group: "Deployment" });
-    expect(methods.get("com.hypershell.quick-command-center.commands.list")?.(undefined)).toContainEqual(saved);
+    expect(methods.get("quick-command-center.commands.list")?.(undefined)).toContainEqual(saved);
   });
 
   it("replaces the legacy 36-command Fig catalog with the bundled snapshot", () => {
-    rows.set("com.hypershell.quick-command-center:fig-knowledge:current", {
+    rows.set("quick-command-center:fig-knowledge:current", {
       version: "2026.11.15.1",
       updatedAt: "Bundled",
       entryCount: 36,
       source: "Fig autocomplete specs",
       license: "MIT",
     });
-    rows.set("com.hypershell.quick-command-center:fig-knowledge:fig-legacy-command", {
+    rows.set("quick-command-center:fig-knowledge:fig-legacy-command", {
       id: "legacy-command",
       name: "legacy",
       prefix: "legacy",
@@ -122,11 +122,11 @@ describe("Quick Command Center plugin", () => {
       pluginMainMethods: { register: () => () => undefined },
     });
 
-    expect(storage.get("com.hypershell.quick-command-center", "fig-knowledge", "current")?.value).toMatchObject({
+    expect(storage.get("quick-command-center", "fig-knowledge", "current")?.value).toMatchObject({
       version: "aef52acff84c45edde61ae610cc2c964802b9a38",
       entryCount: 3679,
     });
-    expect(storage.get("com.hypershell.quick-command-center", "fig-knowledge", "fig-legacy-command")).toBeUndefined();
+    expect(storage.get("quick-command-center", "fig-knowledge", "fig-legacy-command")).toBeUndefined();
   });
 
   it("validates and installs a downloaded snapshot", async () => {
@@ -150,14 +150,14 @@ describe("Quick Command Center plugin", () => {
         commands: [{ id: "git-status-new", name: "Git status", prefix: "git status", body: "git status", description: "Show status" }],
       }),
     });
-    const update = methods.get("com.hypershell.quick-command-center.knowledgeBase.update")!;
+    const update = methods.get("quick-command-center.knowledgeBase.update")!;
 
     await expect(update(undefined)).resolves.toMatchObject({
       updated: true,
       status: { version: "2026.11.16.1", entryCount: 1, license: "MIT" },
     });
-    expect(storage.get("com.hypershell.quick-command-center", "fig-knowledge", "fig-git-status-new")).toBeDefined();
-    expect(storage.get("com.hypershell.quick-command-center", "fig-knowledge", "fig-git-status")).toBeUndefined();
+    expect(storage.get("quick-command-center", "fig-knowledge", "fig-git-status-new")).toBeDefined();
+    expect(storage.get("quick-command-center", "fig-knowledge", "fig-git-status")).toBeUndefined();
   });
 
   it("keeps the installed snapshot when an update payload is invalid", async () => {
@@ -173,10 +173,10 @@ describe("Quick Command Center plugin", () => {
       },
       fetchKnowledgeBase: async () => ({ schemaVersion: 99, version: "bad", commands: [] }),
     });
-    const update = methods.get("com.hypershell.quick-command-center.knowledgeBase.update")!;
+    const update = methods.get("quick-command-center.knowledgeBase.update")!;
 
     await expect(update(undefined)).rejects.toThrow();
-    expect(methods.get("com.hypershell.quick-command-center.knowledgeBase.status")?.(undefined)).toMatchObject({
+    expect(methods.get("quick-command-center.knowledgeBase.status")?.(undefined)).toMatchObject({
       version: "aef52acff84c45edde61ae610cc2c964802b9a38",
       entryCount: 3679,
     });

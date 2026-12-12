@@ -227,6 +227,7 @@ function MainApp() {
 
   const isCommandPaletteOpen = useCommandPaletteStore((s) => s.isOpen);
   const tabs = useStore(layoutStore, (s) => s.tabs);
+  const activeSessionId = useStore(layoutStore, (s) => s.activeSessionId);
   const terminalThemeName = useStore(
     settingsStore,
     (s) => s.settings.terminal.theme
@@ -450,6 +451,27 @@ function MainApp() {
       return changed ? next : prev;
     });
   }, [activeSessionHostIds]);
+
+  useEffect(() => {
+    if (
+      !secondarySidebarTarget ||
+      secondarySidebarTarget.source !== "external" ||
+      !secondarySidebarTarget.hostId ||
+      !activeSessionId
+    ) {
+      return;
+    }
+    const activeTab = tabs.find((tab) => tab.sessionId === activeSessionId);
+    if (!activeTab || isPluginWorkspaceTab(activeTab)) return;
+    const activeHostId =
+      activeTab.hostId ?? (activeTab.transport === "ssh" ? activeTab.profileId : undefined);
+    if (!activeHostId || activeHostId === secondarySidebarTarget.hostId) return;
+    useSecondarySidebarStore.getState().openPlugin({
+      pluginId: secondarySidebarTarget.pluginId,
+      hostId: activeHostId,
+      title: secondarySidebarTarget.title,
+    });
+  }, [activeSessionId, secondarySidebarTarget, tabs]);
 
   useEffect(() => {
     for (const tab of tabs) {

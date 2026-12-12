@@ -78,14 +78,24 @@ export const builtinPluginCatalog: readonly BuiltinPluginDefinition[] = [
     featureIds: ["portForward"],
   },
   {
-    id: "com.hypershell.quick-command-center",
+    id: "quick-command-center",
     title: "Quick Command Center",
     description: "Manage reusable commands and send them to terminal sessions.",
     rendererEntry: "plugins/builtin/quick-command-center/ui/QuickCommandCenter",
-    ipcOwner: "com.hypershell.quick-command-center",
+    ipcOwner: "quick-command-center",
     icon: "M4 5h16v14H4z M7 9l3 3-3 3m7-6-2 6",
     kind: "optional",
     featureIds: ["quickCommandCenter"],
+  },
+  {
+    id: "agent-bridge",
+    title: "MCP",
+    description: "Expose saved SSH hosts to Claude Code, Codex, and Antigravity via a local MCP server without revealing IPs or passwords.",
+    rendererEntry: "plugins/builtin/agent-bridge/ui/AgentBridgeSettingsPage",
+    ipcOwner: "agent-bridge",
+    icon: "M12 3l8 4.5v9L12 21l-8-4.5v-9L12 3zm0 9l8-4.5M12 12v9M12 12L4 7.5",
+    kind: "optional",
+    featureIds: ["agentBridge"],
   },
 ];
 

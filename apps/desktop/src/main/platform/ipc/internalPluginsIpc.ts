@@ -18,6 +18,10 @@ type DbLike = {
   };
 };
 
+const LEGACY_INTERNAL_PLUGIN_ID_MAP: Record<string, string> = {
+  "com.hypershell.quick-command-center": "quick-command-center",
+};
+
 function readEnabledPlugins(db: DbLike, plugins: readonly InternalPluginDefinition[]): Set<string> {
   const row = db.prepare("SELECT value FROM app_settings WHERE key = ?").get(INTERNAL_PLUGINS_SETTING_KEY) as
     | { value: string }
@@ -28,7 +32,12 @@ function readEnabledPlugins(db: DbLike, plugins: readonly InternalPluginDefiniti
     const values: unknown = JSON.parse(row.value);
     if (!Array.isArray(values)) return new Set();
     const optionalIds = new Set(plugins.filter((plugin) => plugin.kind === "optional").map((plugin) => plugin.id));
-    return new Set(values.filter((value): value is string => typeof value === "string" && optionalIds.has(value)));
+    return new Set(
+      values
+        .filter((value): value is string => typeof value === "string")
+        .map((value) => LEGACY_INTERNAL_PLUGIN_ID_MAP[value] ?? value)
+        .filter((value) => optionalIds.has(value)),
+    );
   } catch {
     return new Set();
   }

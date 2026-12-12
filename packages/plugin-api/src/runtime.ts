@@ -63,7 +63,7 @@ export interface PluginHostApi {
   };
   monitoring: { latest(hostIds?: string[]): Promise<Array<{ hostId: string; hostName: string; online: boolean; latencyMs: number | null; checkedAt: string }>> };
   systems: {
-    inspect(sessionId: string, operation: "processes" | "ports" | "docker" | "images" | "volumes" | "networks" | "compose" | "metrics" | "disk-details" | "terminate-process" | "renice-process" | "start-container" | "stop-container", target?: string): Promise<string>;
+    inspect(sessionId: string, operation: "processes" | "ports" | "process-details" | "docker" | "images" | "volumes" | "networks" | "compose" | "metrics" | "disk-details" | "terminate-process" | "renice-process" | "start-container" | "stop-container", target?: string): Promise<string>;
   };
 }
 export interface PluginContext {
@@ -104,7 +104,7 @@ export function createPermissionGuardedHostApi(context: PluginContext, host: Plu
       inspect: async (sessionId, operation, target) => {
         const permission = operation === "metrics" || operation === "disk-details" ? "monitoring.read"
           : operation === "terminate-process" || operation === "renice-process" ? "processes.terminate"
-            : operation === "start-container" || operation === "stop-container" ? "docker.manage"
+            : ["docker", "images", "volumes", "networks", "compose", "start-container", "stop-container"].includes(operation) ? "docker.manage"
               : "processes.read";
         requirePermission(permission);
         return await host.systems.inspect(sessionId, operation, target);

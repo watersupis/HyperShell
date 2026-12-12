@@ -362,6 +362,34 @@ importers:
         specifier: workspace:*
         version: link:../../packages/session-core
 
+  plugins/builtin/agent-bridge:
+    dependencies:
+      '@hypershell/db':
+        specifier: workspace:*
+        version: link:../../../packages/db
+      '@hypershell/plugin-api':
+        specifier: workspace:*
+        version: link:../../../packages/plugin-api
+      '@hypershell/plugin-sdk':
+        specifier: workspace:*
+        version: link:../../../packages/plugin-sdk
+      '@hypershell/session-core':
+        specifier: workspace:*
+        version: link:../../../packages/session-core
+      '@hypershell/shared':
+        specifier: workspace:*
+        version: link:../../../packages/shared
+      react:
+        specifier: ^19.2.7
+        version: 19.2.7
+    devDependencies:
+      '@types/react':
+        specifier: ^19.2.17
+        version: 19.2.17
+      vitest:
+        specifier: ^3.2.6
+        version: 3.2.6(@types/debug@4.1.13)(@types/node@26.1.0)(jiti@2.7.0)(jsdom@30.0.1(@noble/hashes@2.2.0))(lightningcss@1.32.0)
+
   plugins/builtin/local-terminal:
     dependencies:
       '@dnd-kit/core':
@@ -732,19 +760,13 @@ importers:
         specifier: ^3.2.6
         version: 3.2.6(@types/debug@4.1.13)(@types/node@26.1.0)(jiti@2.7.0)(jsdom@30.0.1(@noble/hashes@2.2.0))(lightningcss@1.32.0)
 
-  plugins/external/broadcast-snippets:
+  plugins/external/docker-manager:
     dependencies:
       '@hypershell/plugin-api':
         specifier: workspace:*
         version: link:../../../packages/plugin-api
 
   plugins/external/host-monitor:
-    dependencies:
-      '@hypershell/plugin-api':
-        specifier: workspace:*
-        version: link:../../../packages/plugin-api
-
-  plugins/external/network-diagnostics:
     dependencies:
       '@hypershell/plugin-api':
         specifier: workspace:*

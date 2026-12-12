@@ -6,7 +6,7 @@ export interface CommandLibraryEntry {
   description: string;
 }
 
-const QUICK_COMMAND_CENTER_ID = "com.hypershell.quick-command-center";
+const QUICK_COMMAND_CENTER_ID = "quick-command-center";
 let catalogPromise: Promise<CommandLibraryEntry[] | null> | null = null;
 const COMMAND_LIBRARY_UPDATED_EVENT = "hypershell:command-library-updated";
 

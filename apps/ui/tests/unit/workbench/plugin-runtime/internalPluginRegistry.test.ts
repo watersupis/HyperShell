@@ -28,7 +28,8 @@ describe("internal plugin registry", () => {
       "local-terminal",
       "serial",
       "tunnels",
-      "com.hypershell.quick-command-center",
+      "quick-command-center",
+      "agent-bridge",
     ]);
     expect(internalPlugins.every((plugin) => plugin.featureIds.length > 0)).toBe(true);
   });

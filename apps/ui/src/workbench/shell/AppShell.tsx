@@ -13,7 +13,7 @@ import { Modal } from "../shared/Modal";
 import { ConfirmDialog } from "../shared/ConfirmDialog";
 import { IconButton } from "../shared/ui/IconButton";
 import { settingsStore } from "./settings/settingsStore";
-import { appThemeVariant, DEFAULT_DARK_THEME, DEFAULT_LIGHT_THEME, resolveAppTheme } from "./settings/appThemes";
+import { appThemeVariant, resolveAppTheme } from "./settings/appThemes";
 import { useUpdateStore } from "./updates/updateStore";
 
 const PluginManager = lazy(() => import("../plugin-runtime/PluginManager").then((module) => ({ default: module.PluginManager })));
@@ -62,7 +62,8 @@ export function AppShell({
     setCloseConfirmationCount(null);
     getShell().respondToCloseConfirmation(shouldClose);
   };
-  const appTheme = useStore(settingsStore, (state) => state.settings.appearance.appTheme);
+  const appearance = useStore(settingsStore, (state) => state.settings.appearance);
+  const appTheme = appearance.appTheme;
   const updateAppearance = useStore(settingsStore, (state) => state.updateAppearance);
   const openGithubRepository = useUpdateStore((state) => state.openRelease);
   const panelWidth = useStore(useSecondarySidebarLayoutStore, (state) => state.width);
@@ -86,7 +87,9 @@ export function AppShell({
     : appThemeVariant(resolveAppTheme(appTheme, true));
   const targetTheme = currentThemeVariant === "dark" ? "light" : "dark";
   const toggleAppTheme = () => {
-    void updateAppearance({ appTheme: targetTheme === "light" ? DEFAULT_LIGHT_THEME : DEFAULT_DARK_THEME });
+    void updateAppearance({
+      appTheme: targetTheme === "light" ? appearance.preferredLightTheme : appearance.preferredDarkTheme,
+    });
   };
 
   return (

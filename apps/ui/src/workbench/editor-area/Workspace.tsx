@@ -39,8 +39,8 @@ import { PluginIcon } from "../plugin-runtime/PluginIcon";
 import { ProjectLogsPage } from "../logs/ProjectLogsPage";
 
 const { terminal: TerminalPane } = workspaceFeatureRegistry;
-const COMMAND_BROADCAST_OWNER = "com.hypershell.quick-command-center:broadcast";
-const QUICK_COMMAND_CENTER_ID = "com.hypershell.quick-command-center";
+const COMMAND_BROADCAST_OWNER = "quick-command-center:broadcast";
+const QUICK_COMMAND_CENTER_ID = "quick-command-center";
 
 const tabDropCollisionDetection: CollisionDetection = (args) => {
   const pointerCollisions = pointerWithin(args).filter(
@@ -63,6 +63,7 @@ function PaneView({
   pane,
   isActive,
   activeSessionId,
+  openTab,
   launcherContent,
   workspaceActions,
   pluginIconPaths,
@@ -74,6 +75,7 @@ function PaneView({
   pane: Pane;
   isActive: boolean;
   activeSessionId: string | null;
+  openTab: (tab: LayoutTab) => void;
 
   launcherContent: ReactNode;
   workspaceActions?: ReactNode;
@@ -161,7 +163,8 @@ function PaneView({
                 {...internalPlugin.getWorkspaceTabProps(
                   tab,
                   isVisible,
-                  () => onCloseTab(tab.sessionId, pane.paneId)
+                  () => onCloseTab(tab.sessionId, pane.paneId),
+                  { openTab: (request) => openTab(request as LayoutTab) }
                 )}
               />
             ) : tab.pluginId ? (
@@ -342,6 +345,7 @@ function PaneLayoutView({
               pane={pane}
               isActive={pane.paneId === activePaneId}
               activeSessionId={activeSessionId}
+              openTab={openTab}
               launcherContent={launcherContent}
               workspaceActions={pane.paneId === toolbarPaneId ? workspaceActions : null}
               pluginIconPaths={pluginIconPaths}

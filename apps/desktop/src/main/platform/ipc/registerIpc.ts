@@ -95,9 +95,11 @@ import type {
 } from "@hypershell/session-core";
 import type { IpcMainInvokeEvent } from "electron";
 import { app, BrowserWindow, net } from "electron";
-import { readFileSync, unlinkSync } from "node:fs";
+import { existsSync, readFileSync, unlinkSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
+import { performance } from "node:perf_hooks";
+import { logStartupStage } from "../../bootstrap/startupLogger";
 import { SecureStorageUnavailableError } from "../security/secureStorage";
 
 import {
@@ -516,6 +518,11 @@ export function registerIpc(
   ipcMain: IpcMainLike,
   options: RegisterIpcOptions = {}
 ): () => void {
+  let initStageStartedAt = performance.now();
+  const markInitStage = (stage: string) => {
+    logStartupStage(`ipc.${stage}`, performance.now() - initStageStartedAt);
+    initStageStartedAt = performance.now();
+  };
   cleanupRegisteredIpc?.();
 
   const manager = options.sessionManager ?? sessionManager;
@@ -611,6 +618,7 @@ export function registerIpc(
   for (const channel of registeredChannels) {
     ipcMain.removeHandler?.(channel);
   }
+  markInitStage("base-handlers-ready");
 
   ipcMain.handle(ipcChannels.session.open, async (event, request) => {
     const parsedRequest = openSessionRequestSchema.parse(request);
@@ -680,6 +688,7 @@ export function registerIpc(
     ...registerInternalPluginsIpc(ipcMain, () => getDb(), internalPluginCatalog, pluginMainMethods),
     ...internalPluginCatalog.filter((plugin) => plugin.kind === "core").map((plugin) => plugin.id),
   ]);
+  markInitStage("plugin-ipc-registered");
   const pluginModules = createBuiltinPluginModules({
     ipcMain,
     fetch: (url, init) => net.fetch(url, init),
@@ -809,12 +818,119 @@ export function registerIpc(
       },
     },
   });
+  markInitStage("plugin-modules-created");
   const disposePlugins = activateEnabledPlugins(pluginModules, enabledInternalPlugins);
+  markInitStage("plugins-activated");
   registerWorkspaceIpc(ipcMain, () => getDb());
   registerOpIpc(ipcMain);
+  const execHostCommand = async (
+    hostId: string,
+    command: string,
+    execOptions?: { timeoutMs?: number },
+  ): Promise<string> => {
+    const resolver = getCredentialResolver();
+    const host = getOrCreateHostsRepo().get(hostId) ?? resolver.findHost(hostId);
+    if (!host) throw new Error("Saved SSH host not found");
+    const username = host.username?.trim() || "root";
+    const cacheUsername = stripDomain(username);
+    const password = await resolver.resolvePassword(host, {
+      transport: "ssh",
+      ...(cacheUsername
+        ? { cacheLookup: { hostname: host.hostname, port: host.port, username: cacheUsername } }
+        : {}),
+    });
+
+    let auth: { type: "password"; password: string } | { type: "key"; privateKey: Buffer; passphrase?: string } | { type: "agent"; agent: string } | undefined;
+    const expandHome = (value: string) =>
+      value.startsWith("~/") || value.startsWith("~\\") ? path.join(homedir(), value.slice(2)) : value;
+    const tryKey = () => {
+      const candidates = [
+        ...(host.identityFile?.trim() ? [expandHome(host.identityFile.trim())] : []),
+        path.join(homedir(), ".ssh", "id_ed25519"),
+        path.join(homedir(), ".ssh", "id_ecdsa"),
+        path.join(homedir(), ".ssh", "id_rsa"),
+      ];
+      for (const candidate of candidates) {
+        try {
+          if (existsSync(candidate)) return readFileSync(candidate);
+        } catch {
+          // Try next key candidate.
+        }
+      }
+      return undefined;
+    };
+    const agentSocket = process.env.SSH_AUTH_SOCK || (process.platform === "win32" ? "\\\\.\\pipe\\openssh-ssh-agent" : undefined);
+
+    if (host.authMethod === "password" && password) {
+      auth = { type: "password", password };
+    } else if (host.authMethod === "agent" && agentSocket) {
+      auth = { type: "agent", agent: agentSocket };
+    } else {
+      const privateKey = tryKey();
+      if (privateKey) auth = { type: "key", privateKey, ...(password ? { passphrase: password } : {}) };
+      else if (password) auth = { type: "password", password };
+      else if (agentSocket) auth = { type: "agent", agent: agentSocket };
+    }
+    if (!auth) throw new Error(`No usable SSH credentials configured for ${host.name}`);
+
+    const pooled = await ssh2ConnectionPool.acquire({
+      hostname: host.hostname,
+      port: host.port || 22,
+      username,
+      auth,
+      keepAliveSeconds: host.keepAliveInterval ?? 30,
+    });
+
+    try {
+      return await new Promise<string>((resolve, reject) => {
+        pooled.client.exec(command, (err, stream) => {
+          if (err || !stream) {
+            reject(err ?? new Error("Failed to execute remote command"));
+            return;
+          }
+          const chunks: Buffer[] = [];
+          const errChunks: Buffer[] = [];
+          let settled = false;
+          const timer = setTimeout(() => {
+            if (settled) return;
+            settled = true;
+            try { stream.close(); } catch { /* ignore */ }
+            reject(new Error("Remote command timed out"));
+          }, execOptions?.timeoutMs ?? 12000);
+          stream.on("data", (chunk: Buffer | string) => {
+            chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+          });
+          stream.stderr.on("data", (chunk: Buffer | string) => {
+            errChunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+          });
+          stream.on("error", (streamErr: Error) => {
+            if (settled) return;
+            settled = true;
+            clearTimeout(timer);
+            reject(streamErr);
+          });
+          stream.on("close", (code: number | null) => {
+            if (settled) return;
+            settled = true;
+            clearTimeout(timer);
+            const stdout = Buffer.concat(chunks).toString("utf8");
+            if (code && code !== 0 && !stdout.trim()) {
+              reject(new Error(Buffer.concat(errChunks).toString("utf8").trim() || `Command exited with code ${code}`));
+              return;
+            }
+            resolve(stdout);
+          });
+        });
+      });
+    } finally {
+      ssh2ConnectionPool.release(pooled.connectionId, pooled.consumerId);
+    }
+  };
+
   registerExternalPluginsIpc(ipcMain, {
     sessionManager: manager,
     getDatabase: requireDb,
+    execHostCommand,
   }, path.join(app.getPath("userData"), "plugins"));
   registerLoggingIpc(ipcMain, sessionLogger);
   const projectLogsDatabase = getDb() ?? openDatabase();
@@ -826,6 +942,7 @@ export function registerIpc(
   );
   registerBackupIpc(ipcMain);
   registerSessionRecoveryIpc(ipcMain, requireDb);
+  markInitStage("all-handlers-ready");
   ipcMain.handle(ipcChannels.app.setTheme, (event: IpcMainInvokeEvent, theme: string) => {
     const win = BrowserWindow.fromWebContents(event.sender);
     if (!win) return;

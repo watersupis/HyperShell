@@ -67,6 +67,12 @@ type QuickCommandCenterServices = {
 export function registerQuickCommandCenterPlugin(services: QuickCommandCenterServices): () => void {
   const storage = createPluginStorageRepositoryFromDatabase(services.getDatabase());
   storage.claimLegacy(QUICK_COMMAND_CENTER_ID, LEGACY_SNIPPETS_SOURCE, "snippets");
+  for (const legacyEntry of storage.list("com.hypershell.quick-command-center", "snippets")) {
+    if (!storage.get(QUICK_COMMAND_CENTER_ID, "snippets", legacyEntry.key)) {
+      storage.upsert(QUICK_COMMAND_CENTER_ID, "snippets", legacyEntry.key, legacyEntry.value);
+    }
+    storage.remove("com.hypershell.quick-command-center", "snippets", legacyEntry.key);
+  }
   if (!storage.get(QUICK_COMMAND_CENTER_ID, "state", COMMANDS_RESET_KEY)) {
     for (const { key } of storage.list(QUICK_COMMAND_CENTER_ID, "snippets")) {
       storage.remove(QUICK_COMMAND_CENTER_ID, "snippets", key);

@@ -13,6 +13,7 @@ import { registerTunnelsPlugin, tunnelsPluginDescriptor } from "./tunnels/main";
 import { createLocalProfilesRepository, createLocalProfilesRepositoryFromDatabase } from "./local-terminal/main/localProfilesRepository";
 import { createSerialProfilesRepository, createSerialProfilesRepositoryFromDatabase } from "./serial/main/serialProfilesRepository";
 import { registerQuickCommandCenterPlugin } from "./quick-command-center/main";
+import { agentBridgePluginDescriptor, registerAgentBridgePlugin } from "./agent-bridge/main";
 
 export interface BuiltinPluginRuntimeServices {
   platform: PluginPlatformApi;
@@ -147,12 +148,22 @@ export function createBuiltinPluginModules(services: BuiltinPluginRuntimeService
       activate: () => registerTunnelsPlugin(services.ipcMain, services.spawnPty),
     },
     {
-      id: "com.hypershell.quick-command-center",
+      id: "quick-command-center",
       activate: () => registerQuickCommandCenterPlugin({
         getDatabase: services.getDatabase,
         sessions: services.sessions.manager,
         pluginMainMethods: services.pluginMainMethods,
         fetch: services.fetch,
+      }),
+    },
+    {
+      id: agentBridgePluginDescriptor.id,
+      activate: () => registerAgentBridgePlugin({
+        getDatabase: services.getDatabase,
+        getHostsRepository: services.getHostsRepository,
+        credentials: services.credentials,
+        ssh: services.ssh,
+        pluginMainMethods: services.pluginMainMethods,
       }),
     },
   ];

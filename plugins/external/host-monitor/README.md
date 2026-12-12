@@ -26,7 +26,7 @@ pnpm plugin:pack -- plugins/external/host-monitor
 pnpm --filter @hypershell/desktop dev
 ```
 
-Install the generated `.packages/com.hypershell.host-monitor-<version>.hspkg`
+Install the generated `plugins/.packages/org.hypershell.host-monitor-<version>.hspkg`
 from **Settings > Plugins**, grant the requested `sessions.read` and
 `monitoring.read` permissions, then open Host Monitor. Rebuild, repackage, and
 install/update the package after source changes.
@@ -60,7 +60,7 @@ pnpm --filter @hypershell/desktop dev
 ```
 
 在“设置 > 插件”安装生成的
-`.packages/com.hypershell.host-monitor-<version>.hspkg`，授予所需的
+`plugins/.packages/org.hypershell.host-monitor-<version>.hspkg`，授予所需的
 `sessions.read` 和 `monitoring.read` 权限，再打开“主机监控”。修改源码后需重新
 构建、打包并安装/更新插件。
 

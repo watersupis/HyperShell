@@ -10,6 +10,26 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/) and this 
 
 ## [Unreleased]
 
+## [0.3.3] - 2026-12-12
+
+### Added
+
+- **Built-in MCP Plugin (`agent-bridge`)** — exposes saved SSH hosts to Claude Code, Codex CLI, and Antigravity over a local Streamable HTTP MCP server (`127.0.0.1` or optional `0.0.0.0` for WSL2/LAN) with Bearer token auth, host allowlist, audit log, and one-click CLI config snippets — without revealing IPs, ports, usernames, or passwords.
+- **Standalone Docker Manager plugin (`org.hypershell.docker-manager`)** — split Docker management (Containers, Images, Volumes, Networks, Compose) into its own dedicated external plugin.
+- **Process working directory & Port right-click inspection** — Process & Port Manager (`org.hypershell.process-manager`) now displays structured listening ports, supports right-click inspection of the occupying program, PID, working directory (`cwd`), executable path (`exe`), and process termination.
+- **Unified incremental plugin packaging (`pnpm plugin:pack:all`)** — outputs all external `.hspkg` archives into `plugins/.packages/` and skips plugins whose version has not changed.
+
+### Changed
+
+- **Appearance & Theme System** — title-bar light/dark toggle now preserves your preferred dark and light themes; added **System / Dark / Light** mode selector, 3-color theme palette previews, optional terminal theme auto-sync, prompt/output contrast previews, and a unified **Host & Tab Color Markers** manager in Settings → Appearance.
+- **Host Monitor (`org.hypershell.host-monitor`)** — redesigned full-width metric cards and Add Host modal, independent monitoring of saved hosts without requiring an open terminal tab, chained refresh timer fixing interval switching, and automatic sidebar sync with the active terminal tab.
+- **Plugin Manager & IDs** — added button icons, collapsible External Plugins section (default open), normalized built-in IDs (`quick-command-center`) with legacy data migration, and standardized external plugin IDs to `org.hypershell.*`.
+- **Startup & Memory Optimizations** — visibility-aware WebGL lifecycle for background terminal tabs, SQLite `PRAGMA user_version` startup fast path, debounced project log persistence, and deferred non-critical startup work.
+
+### Fixed
+
+- **SFTP "Open Terminal Here"** — fixed `sessionOpenData` being dropped when no `SessionOpenPrompt` is configured, stabilized object identity across renders, improved remote `cd` startup command resilience, and displayed the host name in the opened tab title.
+
 ## [0.3.2] - 2026-11-18
 
 ### 近期更新内容概览

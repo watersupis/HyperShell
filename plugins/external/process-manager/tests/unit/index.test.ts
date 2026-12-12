@@ -15,7 +15,7 @@ describe("process manager refresh", () => {
       .mockResolvedValueOnce(`42 root 0.9 1.3 4-18:24:33 ${"long-command-part ".repeat(30)}`)
       .mockResolvedValue(`42 root 1.1 1.3 4-18:24:33 ${"long-command-part ".repeat(30)}`);
     const context = {
-      manifest: { id: "com.hypershell.process-manager", name: "Remote Process Manager" },
+      manifest: { id: "org.hypershell.process-manager", name: "Remote Process Manager" },
       grantedPermissions: ["processes.read"],
       launchContext: { hostId: "host-1" },
       registrations: { registerView: () => ({ dispose() {} }) },

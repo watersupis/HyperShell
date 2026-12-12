@@ -209,6 +209,7 @@ test("builds, installs shipped external plugin packages and renders the navigati
   const pluginPaths = [
     "plugins/external/host-monitor",
     "plugins/external/process-manager",
+    "plugins/external/docker-manager",
   ];
   const dataDir = await mkdtemp(path.join(tmpdir(), "hypershell-shipped-plugin-e2e-"));
   let app: Awaited<ReturnType<typeof launchApp>>["app"] | undefined;
@@ -250,7 +251,7 @@ test("builds, installs shipped external plugin packages and renders the navigati
     await launched.page.getByRole("button", { name: "Host Monitor" }).click();
     const hostMonitor = launched.page.frameLocator('iframe[title="Host Monitor sandbox"]');
     await expect(hostMonitor.getByRole("heading", { name: /Host Monitor|主机监控/ })).toBeVisible();
-    expect(runtimePlugins.some(({ manifest: plugin }) => plugin.id === "com.hypershell.host-monitor")).toBe(true);
+    expect(runtimePlugins.some(({ manifest: plugin }) => plugin.id === "org.hypershell.host-monitor")).toBe(true);
     await expect(launched.page.getByRole("alert")).toHaveCount(0);
   } finally {
     if (app) await closeApp(app);

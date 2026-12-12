@@ -10,7 +10,8 @@ import {
   TERMINAL_FONT_SIZE_OPTIONS,
   settingsStore
 } from "./settingsStore";
-import { APP_THEMES } from "./appThemes";
+import { APP_THEMES, appThemeVariant } from "./appThemes";
+import { TAB_TITLE_COLOR_OPTIONS } from "./tabTitleColors";
 import { terminalThemes } from "../../editor-area/terminal/terminalTheme";
 import { ThemeEditor } from "./ThemeEditor";
 import { BackupRestorePanel } from "./BackupRestorePanel";
@@ -589,12 +590,16 @@ function AppThemeOption({
   id,
   label,
   swatch,
+  surface,
+  accent,
   active,
   onSelect,
 }: {
   id: string;
   label: string;
   swatch: string;
+  surface: string;
+  accent: string;
   active: boolean;
   onSelect: (id: string) => void;
 }) {
@@ -605,64 +610,95 @@ function AppThemeOption({
       className={[
         "flex items-center gap-2.5 rounded-lg border px-3 py-2 text-left transition-colors duration-(--motion-fast) ease-standard focus-ring",
         active
-          ? "border-accent/60 bg-accent/10 text-text-primary"
+          ? "border-accent/60 bg-accent/10 text-text-primary ring-1 ring-accent/20"
           : "border-border bg-base-900 text-text-secondary hover:border-border-bright hover:text-text-primary",
       ].join(" ")}
     >
       <span
-        className="h-4 w-4 shrink-0 rounded-full border border-border-bright"
-        style={{ background: swatch }}
-      />
-      <span className="text-xs font-medium">{label}</span>
+        className="flex h-5 w-8 shrink-0 items-center justify-end gap-0.5 overflow-hidden rounded border border-border-bright/70 px-1"
+        style={{ background: `linear-gradient(115deg, ${swatch} 52%, ${surface} 52%)` }}
+      >
+        <span className="h-2 w-2 rounded-full" style={{ background: accent }} />
+      </span>
+      <span className="min-w-0 flex-1 truncate text-xs font-medium">{label}</span>
+      {active && <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-accent" />}
     </button>
   );
 }
 
 function AppearanceSection() {
   const { t } = useI18n();
-  const appTheme = useStore(settingsStore, (s) => s.settings.appearance.appTheme);
+  const appearance = useStore(settingsStore, (s) => s.settings.appearance);
   const updateAppearance = useStore(settingsStore, (s) => s.updateAppearance);
+  const setTabTitleColor = useStore(settingsStore, (s) => s.updateTabTitleColor);
 
+  const { appTheme, preferredDarkTheme, preferredLightTheme, syncTerminalTheme, tabTitleColors } = appearance;
   const select = (id: string) => void updateAppearance({ appTheme: id });
   const followSystem = appTheme === "system";
-  const darkThemes = APP_THEMES.filter((t) => t.variant === "dark");
-  const lightThemes = APP_THEMES.filter((t) => t.variant === "light");
+  const activeMode = followSystem ? "system" : appThemeVariant(appTheme);
+  const darkThemes = APP_THEMES.filter((item) => item.variant === "dark");
+  const lightThemes = APP_THEMES.filter((item) => item.variant === "light");
+  const tabColorEntries = Object.entries(tabTitleColors);
 
   return (
     <div className="grid gap-6">
       <div>
-        <SectionLabel className="pt-4 pb-1">{t("App Theme")}</SectionLabel>
-
-        <button
-          type="button"
-          onClick={() => select("system")}
-          className={[
-            "mt-1 mb-2 flex w-full items-center gap-2.5 rounded-lg border px-3 py-2 text-left transition-colors duration-(--motion-fast) ease-standard focus-ring",
-            followSystem
-              ? "border-accent/60 bg-accent/10 text-text-primary"
-              : "border-border bg-base-900 text-text-secondary hover:border-border-bright hover:text-text-primary",
-          ].join(" ")}
-        >
-          <span
-            className={[
-              "flex h-4 w-4 shrink-0 items-center justify-center rounded-full border",
-              followSystem ? "border-accent bg-accent" : "border-border-bright",
-            ].join(" ")}
-          >
-            {followSystem && <span className="h-1.5 w-1.5 rounded-full bg-white" />}
-          </span>
-          <span className="text-xs font-medium">{t("Follow system (auto light/dark)")}</span>
-        </button>
+        <SectionLabel className="pt-2 pb-1">{t("Appearance Mode")}</SectionLabel>
+        <div className="mt-1 grid grid-cols-3 gap-2">
+          {([
+            {
+              id: "system",
+              label: t("System"),
+              onClick: () => select("system"),
+              icon: <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2" /><path d="M8 20h8M12 16v4" /></svg>,
+            },
+            {
+              id: "dark",
+              label: t("Dark"),
+              onClick: () => select(preferredDarkTheme),
+              icon: <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" /></svg>,
+            },
+            {
+              id: "light",
+              label: t("Light"),
+              onClick: () => select(preferredLightTheme),
+              icon: <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4" /><path d="M12 2v2m0 16v2M4.93 4.93l1.42 1.42m11.3 11.3 1.42 1.42M2 12h2m16 0h2M4.93 19.07l1.42-1.42m11.3-11.3 1.42-1.42" /></svg>,
+            },
+          ] as const).map((mode) => {
+            const isSelected = activeMode === mode.id;
+            return (
+              <button
+                key={mode.id}
+                type="button"
+                onClick={mode.onClick}
+                className={[
+                  "flex items-center justify-center gap-2 rounded-lg border px-3 py-2 text-xs font-medium transition-colors duration-(--motion-fast) ease-standard focus-ring",
+                  isSelected
+                    ? "border-accent/60 bg-accent/10 text-text-primary ring-1 ring-accent/20"
+                    : "border-border bg-base-900 text-text-secondary hover:border-border-bright hover:text-text-primary",
+                ].join(" ")}
+              >
+                {mode.icon}
+                <span>{mode.label}</span>
+              </button>
+            );
+          })}
+        </div>
+        <p className="mt-1.5 text-[11px] text-text-muted">
+          {t("The title-bar light/dark button toggles between your preferred dark and light themes below.")}
+        </p>
 
         <SectionLabel className="pt-4 pb-1">{t("Dark")}</SectionLabel>
         <div className="grid grid-cols-2 gap-2 pt-1">
-          {darkThemes.map((t) => (
+          {darkThemes.map((item) => (
             <AppThemeOption
-              key={t.id}
-              id={t.id}
-              label={t.label}
-              swatch={t.swatch}
-              active={!followSystem && appTheme === t.id}
+              key={item.id}
+              id={item.id}
+              label={item.label}
+              swatch={item.swatch}
+              surface={item.surface}
+              accent={item.accent}
+              active={!followSystem && appTheme === item.id}
               onSelect={select}
             />
           ))}
@@ -670,20 +706,89 @@ function AppearanceSection() {
 
         <SectionLabel className="pt-4 pb-1">{t("Light")}</SectionLabel>
         <div className="grid grid-cols-2 gap-2 pt-1">
-          {lightThemes.map((t) => (
+          {lightThemes.map((item) => (
             <AppThemeOption
-              key={t.id}
-              id={t.id}
-              label={t.label}
-              swatch={t.swatch}
-              active={!followSystem && appTheme === t.id}
+              key={item.id}
+              id={item.id}
+              label={item.label}
+              swatch={item.swatch}
+              surface={item.surface}
+              accent={item.accent}
+              active={!followSystem && appTheme === item.id}
               onSelect={select}
             />
           ))}
         </div>
       </div>
 
+      <div className="border-t border-border/60 pt-2">
+        <SettingRow
+          label={t("Sync terminal theme with app theme")}
+          description={t("Automatically switch the terminal palette when toggling light/dark or changing app theme")}
+        >
+          <ToggleSwitch
+            label={t("Sync terminal theme with app theme")}
+            checked={syncTerminalTheme}
+            onChange={() => void updateAppearance({ syncTerminalTheme: !syncTerminalTheme })}
+          />
+        </SettingRow>
+      </div>
+
       <TerminalThemeSection />
+
+      <div className="border-t border-border/60 pt-2">
+        <div className="flex items-center justify-between pt-2 pb-1">
+          <SectionLabel>{t("Host & Tab Color Markers")}</SectionLabel>
+          {tabColorEntries.length > 0 && (
+            <button
+              type="button"
+              onClick={() => void updateAppearance({ tabTitleColors: {} })}
+              className="text-xs text-text-muted hover:text-danger"
+            >
+              {t("Reset all")}
+            </button>
+          )}
+        </div>
+        <p className="mb-2 text-[11px] text-text-muted">
+          {t("Right-click a host or tab to assign a color marker. Host markers tint both the sidebar item and its tabs.")}
+        </p>
+        {tabColorEntries.length === 0 ? (
+          <div className="rounded-lg border border-dashed border-border px-3 py-2.5 text-xs text-text-muted">
+            {t("No custom tab title color rules yet.")}
+          </div>
+        ) : (
+          <div className="divide-y divide-border/50 rounded-lg border border-border bg-base-900/60">
+            {tabColorEntries.map(([titleKey, colorId]) => (
+              <div key={titleKey} className="flex items-center justify-between gap-2 px-3 py-2 text-xs">
+                <span className="min-w-0 flex-1 truncate font-medium text-text-primary">{titleKey}</span>
+                <div className="flex shrink-0 items-center gap-1">
+                  {TAB_TITLE_COLOR_OPTIONS.map((option) => (
+                    <button
+                      key={option.id}
+                      type="button"
+                      title={t(option.label)}
+                      onClick={() => void setTabTitleColor(titleKey, option.id)}
+                      className={[
+                        "h-3.5 w-3.5 rounded-full transition-transform",
+                        colorId === option.id ? "scale-125 ring-2 ring-text-primary/60" : "opacity-65 hover:opacity-100",
+                      ].join(" ")}
+                      style={{ background: option.cssValue }}
+                    />
+                  ))}
+                  <button
+                    type="button"
+                    title={t("Remove")}
+                    onClick={() => void setTabTitleColor(titleKey, null)}
+                    className="ml-1.5 rounded px-1.5 py-0.5 text-[11px] text-text-muted hover:bg-base-800 hover:text-danger"
+                  >
+                    ×
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
     </div>
   );
 }
@@ -734,14 +839,20 @@ function TerminalThemeSection() {
                       )
                     )}
                   </div>
-                  {/* Mini terminal preview */}
+                  {/* Mini terminal preview: prompt + command + output contrast */}
                   <div
-                    className="rounded px-2 py-1.5 font-mono text-[10px] leading-tight mb-2"
+                    className="rounded px-2 py-1.5 font-mono text-[10px] leading-snug mb-2"
                     style={{ background: themeObj.background, color: themeObj.foreground }}
                   >
-                    <span style={{ color: themeObj.green }}>$</span>{" "}
-                    <span style={{ color: themeObj.cyan }}>ls</span>{" "}
-                    <span style={{ color: themeObj.blue }}>src/</span>
+                    <div className="truncate">
+                      <span style={{ color: themeObj.cyan, fontWeight: 700 }}>[user@host ~]$</span>{" "}
+                      <span>ls -la</span>
+                    </div>
+                    <div className="truncate opacity-85">
+                      <span style={{ color: themeObj.blue }}>src/</span>{" "}
+                      <span style={{ color: themeObj.green }}>run.sh</span>{" "}
+                      <span>README.md</span>
+                    </div>
                   </div>
                   <div className="flex items-center gap-1.5">
                     <span className="text-xs font-medium text-text-secondary">

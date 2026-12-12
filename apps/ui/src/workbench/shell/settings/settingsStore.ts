@@ -4,6 +4,14 @@ import { createStore } from "zustand/vanilla";
 import type { PluginSettingsMigrationState } from "@hypershell/plugin-api";
 import type { TerminalTheme } from "../../editor-area/terminal/terminalTheme";
 import {
+  DEFAULT_DARK_THEME,
+  DEFAULT_LIGHT_THEME,
+  appThemeVariant,
+  isAppThemeId,
+  matchedTerminalThemeForAppTheme,
+  resolveAppTheme,
+} from "./appThemes";
+import {
   normalizeTabTitleColorKey,
   sanitizeTabTitleColorRules,
   type TabTitleColorId,
@@ -50,6 +58,12 @@ export type ThemeMode = "system" | "light" | "dark";
 export interface AppearanceSettings {
   /** App-chrome theme id (see appThemes.ts) or "system" to follow the OS. */
   appTheme: string;
+  /** Last chosen dark theme id, preserved when toggling light/dark. */
+  preferredDarkTheme: string;
+  /** Last chosen light theme id, preserved when toggling light/dark. */
+  preferredLightTheme: string;
+  /** Automatically match terminal color scheme when changing app theme. */
+  syncTerminalTheme: boolean;
   tabTitleColors: TabTitleColorRules;
 }
 
@@ -162,6 +176,9 @@ const DEFAULT_SECURITY_SETTINGS: SecuritySettings = {
 
 const DEFAULT_APPEARANCE_SETTINGS: AppearanceSettings = {
   appTheme: "system",
+  preferredDarkTheme: DEFAULT_DARK_THEME,
+  preferredLightTheme: DEFAULT_LIGHT_THEME,
+  syncTerminalTheme: false,
   tabTitleColors: {},
 };
 
@@ -173,16 +190,42 @@ function migrateAppearance(
   parsed: Partial<AppearanceSettings> & { themeMode?: ThemeMode }
 ): AppearanceSettings {
   const tabTitleColors = sanitizeTabTitleColorRules(parsed.tabTitleColors);
+  const preferredDarkTheme =
+    typeof parsed.preferredDarkTheme === "string" &&
+    isAppThemeId(parsed.preferredDarkTheme) &&
+    appThemeVariant(parsed.preferredDarkTheme) === "dark"
+      ? parsed.preferredDarkTheme
+      : DEFAULT_DARK_THEME;
+  const preferredLightTheme =
+    typeof parsed.preferredLightTheme === "string" &&
+    isAppThemeId(parsed.preferredLightTheme) &&
+    appThemeVariant(parsed.preferredLightTheme) === "light"
+      ? parsed.preferredLightTheme
+      : DEFAULT_LIGHT_THEME;
+  const syncTerminalTheme = parsed.syncTerminalTheme === true;
+
   if (typeof parsed.appTheme === "string") {
-    return { appTheme: parsed.appTheme, tabTitleColors };
+    return {
+      appTheme: parsed.appTheme,
+      preferredDarkTheme:
+        isAppThemeId(parsed.appTheme) && appThemeVariant(parsed.appTheme) === "dark"
+          ? parsed.appTheme
+          : preferredDarkTheme,
+      preferredLightTheme:
+        isAppThemeId(parsed.appTheme) && appThemeVariant(parsed.appTheme) === "light"
+          ? parsed.appTheme
+          : preferredLightTheme,
+      syncTerminalTheme,
+      tabTitleColors,
+    };
   }
   if (parsed.themeMode === "light") {
-    return { appTheme: "default-light", tabTitleColors };
+    return { appTheme: DEFAULT_LIGHT_THEME, preferredDarkTheme, preferredLightTheme, syncTerminalTheme, tabTitleColors };
   }
   if (parsed.themeMode === "dark") {
-    return { appTheme: "default", tabTitleColors };
+    return { appTheme: DEFAULT_DARK_THEME, preferredDarkTheme, preferredLightTheme, syncTerminalTheme, tabTitleColors };
   }
-  return { appTheme: "system", tabTitleColors };
+  return { appTheme: "system", preferredDarkTheme, preferredLightTheme, syncTerminalTheme, tabTitleColors };
 }
 
 const DEFAULT_APP_SETTINGS: AppSettings = {
@@ -405,12 +448,30 @@ export const settingsStore = createStore<SettingsState>()((set, get) => ({
 
   updateAppearance: async (partial) => {
     const current = get().settings;
+    const nextAppearance: AppearanceSettings = {
+      ...current.appearance,
+      ...partial,
+    };
+    if (partial.appTheme && isAppThemeId(partial.appTheme)) {
+      if (appThemeVariant(partial.appTheme) === "dark") {
+        nextAppearance.preferredDarkTheme = partial.appTheme;
+      } else {
+        nextAppearance.preferredLightTheme = partial.appTheme;
+      }
+    }
+    let nextTerminal = current.terminal;
+    if (nextAppearance.syncTerminalTheme && (partial.appTheme !== undefined || partial.syncTerminalTheme === true)) {
+      const prefersDark = typeof window !== "undefined" && window.matchMedia?.("(prefers-color-scheme: dark)").matches;
+      const resolvedId = resolveAppTheme(nextAppearance.appTheme, Boolean(prefersDark));
+      nextTerminal = {
+        ...current.terminal,
+        theme: matchedTerminalThemeForAppTheme(resolvedId),
+      };
+    }
     const next: AppSettings = {
       ...current,
-      appearance: {
-        ...current.appearance,
-        ...partial,
-      },
+      appearance: nextAppearance,
+      terminal: nextTerminal,
     };
     set({ settings: next });
     try {

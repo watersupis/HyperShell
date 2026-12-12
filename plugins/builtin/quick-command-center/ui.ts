@@ -1,7 +1,7 @@
 import type { PluginUiContribution } from "@hypershell/plugin-api";
 
 export const quickCommandCenterUiContribution: PluginUiContribution = {
-  id: "com.hypershell.quick-command-center",
+  id: "quick-command-center",
   loadSecondarySidebarView: () =>
     import("./ui/QuickCommandCenter").then((module) => ({ default: module.QuickCommandCenter })),
   loadWorkspaceToolbarButton: () =>
@@ -11,7 +11,7 @@ export const quickCommandCenterUiContribution: PluginUiContribution = {
     title: "Open Quick Command Center",
     category: "Tools",
     visible: () => true,
-    execute: () => openSecondarySidebar("com.hypershell.quick-command-center", "Quick Command Center"),
+    execute: () => openSecondarySidebar("quick-command-center", "Quick Command Center"),
     keywords: ["commands", "snippets", "terminal", "shortcuts"],
   }],
 };
