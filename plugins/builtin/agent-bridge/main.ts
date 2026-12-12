@@ -53,6 +53,7 @@ function createDefaultConfig(): AgentBridgeConfig {
     allowAllHosts: true,
     allowedHostIds: [],
     allowExec: true,
+    allowLocalExec: false,
     allowFileRead: true,
     allowFileWrite: true,
     maxCommandTimeoutSec: 60,

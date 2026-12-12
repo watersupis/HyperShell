@@ -301,6 +301,19 @@ export function AgentBridgeSettingsPage({ host }: PluginSettingsPageProps) {
         </SettingRow>
 
         <SettingRow
+          label={t("Allow local terminal execution")}
+          description={t("Enable list_local_shells and exec_local_command (PowerShell / CMD / Shell on this machine)")}
+        >
+          <input
+            type="checkbox"
+            disabled={saving}
+            checked={config.allowLocalExec}
+            onChange={(event) => void applyPatch({ allowLocalExec: event.target.checked })}
+            className="size-4 accent-accent"
+          />
+        </SettingRow>
+
+        <SettingRow
           label={t("Allow file listing, reading, and download")}
           description={t("Enable list_files, read_remote_file, and download_file")}
         >

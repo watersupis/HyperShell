@@ -40,6 +40,7 @@ function createConfig(overrides: Partial<AgentBridgeConfig> = {}): AgentBridgeCo
     allowAllHosts: true,
     allowedHostIds: [],
     allowExec: true,
+    allowLocalExec: false,
     allowFileRead: true,
     allowFileWrite: true,
     maxCommandTimeoutSec: 30,
@@ -153,6 +154,95 @@ describe("Agent Bridge MCP server", () => {
       };
       expect(body.result.isError).toBe(true);
       expect(body.result.content[0]?.text).toContain("disabled");
+    } finally {
+      await server.stop();
+    }
+  });
+
+  it("blocks exec_local_command when local terminal execution is disabled and runs it when enabled", async () => {
+    const config = createConfig({ allowLocalExec: false });
+    const audits: AgentBridgeAuditEntry[] = [];
+    const server = createAgentBridgeMcpServer({
+      getConfig: () => config,
+      remote: {
+        listHosts: () => [sampleHost],
+        resolvePassword: vi.fn(async () => undefined),
+        normalizeUsername: (u) => u,
+        connectionPool: {
+          acquire: vi.fn(),
+          release: vi.fn(),
+          destroy: vi.fn(),
+          destroyAll: vi.fn(),
+          getStats: vi.fn(() => []),
+        },
+      },
+      onAudit: (entry) => audits.push(entry),
+    });
+
+    await server.start(0);
+    const port = server.getPort()!;
+    const url = `http://127.0.0.1:${port}/mcp`;
+    const headers = {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${config.token}`,
+    };
+
+    try {
+      const blockedRes = await fetch(url, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 4,
+          method: "tools/call",
+          params: { name: "exec_local_command", arguments: { command: "echo blocked" } },
+        }),
+      });
+      const blockedBody = (await blockedRes.json()) as {
+        result: { isError?: boolean; content: Array<{ text: string }> };
+      };
+      expect(blockedBody.result.isError).toBe(true);
+      expect(blockedBody.result.content[0]?.text).toContain("disabled");
+
+      config.allowLocalExec = true;
+      const listRes = await fetch(url, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 5,
+          method: "tools/call",
+          params: { name: "list_local_shells", arguments: {} },
+        }),
+      });
+      const listBody = (await listRes.json()) as {
+        result: { isError?: boolean; content: Array<{ text: string }> };
+      };
+      expect(listBody.result.isError).toBeUndefined();
+      expect(listBody.result.content[0]?.text).toContain("shells");
+
+      const execRes = await fetch(url, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 6,
+          method: "tools/call",
+          params: { name: "exec_local_command", arguments: { command: "echo hypershell-local-ok" } },
+        }),
+      });
+      const execBody = (await execRes.json()) as {
+        result: { isError?: boolean; content: Array<{ text: string }> };
+      };
+      expect(execBody.result.isError).toBeUndefined();
+      const parsed = JSON.parse(execBody.result.content[0]?.text ?? "{}") as {
+        stdout: string;
+        exitCode: number;
+      };
+      expect(parsed.exitCode).toBe(0);
+      expect(parsed.stdout).toContain("hypershell-local-ok");
+      expect(audits.at(-1)?.tool).toBe("exec_local_command");
+      expect(audits.at(-1)?.hostName).toMatch(/^local:/);
     } finally {
       await server.stop();
     }

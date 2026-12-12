@@ -12,6 +12,38 @@ import {
   writeRemoteTextFile,
   type AgentBridgeRemoteServices,
 } from "./remoteExecutor";
+import {
+  execLocalCommand,
+  listLocalShells,
+  type LocalShellKind,
+} from "./localExecutor";
+
+const VALID_LOCAL_SHELLS = new Set<LocalShellKind>(["powershell", "pwsh", "cmd", "bash", "zsh", "sh"]);
+
+function optionalLocalShell(record: Record<string, unknown>, field: string): LocalShellKind | undefined {
+  const value = record[field];
+  if (value === undefined) return undefined;
+  if (typeof value !== "string" || !VALID_LOCAL_SHELLS.has(value as LocalShellKind)) {
+    throw new Error(`Parameter "${field}" must be one of: powershell, pwsh, cmd, bash, zsh, sh.`);
+  }
+  return value as LocalShellKind;
+}
+
+function optionalEnvMap(record: Record<string, unknown>, field: string): Record<string, string> | undefined {
+  const value = record[field];
+  if (value === undefined) return undefined;
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    throw new Error(`Parameter "${field}" must be a key-value object of strings.`);
+  }
+  const result: Record<string, string> = {};
+  for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+    if (typeof v !== "string") {
+      throw new Error(`Environment variable "${k}" must be a string.`);
+    }
+    result[k] = v;
+  }
+  return result;
+}
 
 const MCP_PROTOCOL_VERSION = "2025-03-26";
 const MAX_BODY_BYTES = 4 * 1024 * 1024;
@@ -158,6 +190,41 @@ export const MCP_TOOLS = [
         localPath: { type: "string", description: "Destination local file path" },
       },
       required: ["host", "remotePath", "localPath"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "list_local_shells",
+    description:
+      "List available local terminal shells (e.g. PowerShell, CMD, Bash, Zsh) on the machine running HyperShell.",
+    inputSchema: {
+      type: "object",
+      properties: {},
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "exec_local_command",
+    description:
+      "Execute a command in a local terminal shell (PowerShell, pwsh, CMD, Bash, Zsh, or sh) on the machine running HyperShell. Requires 'Allow local terminal execution' to be enabled in HyperShell MCP settings.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        command: { type: "string", description: "Shell command to execute locally" },
+        shell: {
+          type: "string",
+          enum: ["powershell", "pwsh", "cmd", "bash", "zsh", "sh"],
+          description: "Optional local shell to use (defaults to pwsh/powershell on Windows, bash/sh on Unix)",
+        },
+        cwd: { type: "string", description: "Optional local working directory path" },
+        timeoutSec: { type: "number", description: "Optional timeout in seconds" },
+        env: {
+          type: "object",
+          additionalProperties: { type: "string" },
+          description: "Optional extra environment variables for this command",
+        },
+      },
+      required: ["command"],
       additionalProperties: false,
     },
   },
@@ -352,6 +419,44 @@ export function createAgentBridgeMcpServer(deps: {
             result: toolTextResult({ ok: true, ...transferred }),
             hostName: host.name,
             summary: `download ${remotePath}`,
+            ok: true,
+          };
+        }
+
+        case "list_local_shells": {
+          if (!config.allowLocalExec) {
+            throw new Error("Local terminal execution is disabled in HyperShell MCP settings.");
+          }
+          const info = listLocalShells();
+          return {
+            result: toolTextResult(info),
+            hostName: "local",
+            summary: `Listed ${info.shells.filter((s) => s.available).length} local shell(s)`,
+            ok: true,
+          };
+        }
+
+        case "exec_local_command": {
+          if (!config.allowLocalExec) {
+            throw new Error("Local terminal execution is disabled in HyperShell MCP settings.");
+          }
+          const command = requireNonEmptyString(rawArgs, "command", 32_768);
+          const shell = optionalLocalShell(rawArgs, "shell");
+          const cwd = optionalString(rawArgs, "cwd", 4096);
+          const requestedTimeout = optionalBoundedInt(rawArgs, "timeoutSec", 1, 600);
+          const env = optionalEnvMap(rawArgs, "env");
+          const timeoutSec = Math.min(requestedTimeout ?? config.maxCommandTimeoutSec, config.maxCommandTimeoutSec);
+          const output = await execLocalCommand({
+            command,
+            shell,
+            cwd,
+            timeoutSec,
+            env,
+          });
+          return {
+            result: toolTextResult(output),
+            hostName: `local:${output.shell}`,
+            summary: command.slice(0, 120),
             ok: true,
           };
         }

@@ -910,6 +910,8 @@ export const messages: Record<string, string> = {
   "Rotate": "重置令牌",
   "Allow remote command execution": "允许执行远程命令",
   "Enable the exec_command MCP tool": "启用 exec_command 工具",
+  "Allow local terminal execution": "允许调用本地终端",
+  "Enable list_local_shells and exec_local_command (PowerShell / CMD / Shell on this machine)": "启用 list_local_shells 和 exec_local_command（调用本机 PowerShell / CMD / Shell）",
   "Allow file listing, reading, and download": "允许浏览、读取和下载远程文件",
   "Enable list_files, read_remote_file, and download_file": "启用 list_files、read_remote_file 和 download_file 工具",
   "Allow file writing and upload": "允许写入和上传远程文件",

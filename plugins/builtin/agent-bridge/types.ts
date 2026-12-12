@@ -11,6 +11,7 @@ export interface AgentBridgeConfig {
   allowAllHosts: boolean;
   allowedHostIds: string[];
   allowExec: boolean;
+  allowLocalExec: boolean;
   allowFileRead: boolean;
   allowFileWrite: boolean;
   maxCommandTimeoutSec: number;
@@ -77,6 +78,7 @@ export function parseStoredAgentBridgeConfig(raw: unknown): AgentBridgeConfig | 
     allowAllHosts: typeof record.allowAllHosts === "boolean" ? record.allowAllHosts : true,
     allowedHostIds,
     allowExec: typeof record.allowExec === "boolean" ? record.allowExec : true,
+    allowLocalExec: typeof record.allowLocalExec === "boolean" ? record.allowLocalExec : false,
     allowFileRead: typeof record.allowFileRead === "boolean" ? record.allowFileRead : true,
     allowFileWrite: typeof record.allowFileWrite === "boolean" ? record.allowFileWrite : true,
     maxCommandTimeoutSec,
@@ -105,6 +107,7 @@ export function parseAgentBridgeConfigUpdate(raw: unknown): AgentBridgeConfigUpd
     );
   }
   if (typeof record.allowExec === "boolean") patch.allowExec = record.allowExec;
+  if (typeof record.allowLocalExec === "boolean") patch.allowLocalExec = record.allowLocalExec;
   if (typeof record.allowFileRead === "boolean") patch.allowFileRead = record.allowFileRead;
   if (typeof record.allowFileWrite === "boolean") patch.allowFileWrite = record.allowFileWrite;
   if (typeof record.maxCommandTimeoutSec === "number") {
