@@ -87,7 +87,7 @@ function migrateLegacyRuntimeData(db: SqliteDatabase): void {
   }
 }
 
-const LATEST_SCHEMA_VERSION = 23;
+export const LATEST_SCHEMA_VERSION = 23;
 
 export function openDatabase(databasePath = ":memory:"): SqliteDatabase {
   const db = new Database(databasePath);

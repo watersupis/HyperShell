@@ -1,3 +1,4 @@
+import { LATEST_SCHEMA_VERSION } from "@hypershell/db";
 import {
   ipcChannels,
   createBackupRequestSchema,
@@ -42,12 +43,12 @@ const trustedDialogBackupPaths = new Set<string>();
 const REQUIRED_TABLES = ["hosts", "host_groups", "app_settings"];
 
 /**
- * `packages/db` applies idempotent DDL on every open and never writes
- * `PRAGMA user_version`, so every database this build produces reports 0.
- * A higher value means the file came from a newer schema (or another app)
- * that this build cannot be trusted to read.
+ * `packages/db` stamps `PRAGMA user_version = LATEST_SCHEMA_VERSION` once all
+ * schema migrations have been applied (older backups before this change report
+ * 0 and remain restorable). A higher value means the file came from a newer
+ * schema (or another app) that this build cannot be trusted to read.
  */
-const MAX_SUPPORTED_USER_VERSION = 0;
+const MAX_SUPPORTED_USER_VERSION = LATEST_SCHEMA_VERSION;
 
 // `require` is injected by the esbuild banner in the bundled main process, but
 // not when these modules are loaded directly (tests). Bind it explicitly so the
