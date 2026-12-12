@@ -221,10 +221,10 @@ describe("internal plugin registry", () => {
     });
   });
 
-  it("exposes Serial and Local Terminal settings pages only while each plugin is enabled", () => {
+  it("exposes Serial settings page only while the plugin is enabled", () => {
     expect(getInternalPluginSettingsPages(new Set()).map((page) => page.pluginId)).toEqual([]);
     expect(getInternalPluginSettingsPages(new Set(["serial"])).map((page) => page.pluginId)).toEqual(["serial"]);
-    expect(getInternalPluginSettingsPages(new Set(["local-terminal"])).map((page) => page.pluginId)).toEqual(["local-terminal"]);
+    expect(getInternalPluginSettingsPages(new Set(["local-terminal"])).map((page) => page.pluginId)).toEqual([]);
   });
 
   it("runs host-connection preparation through enabled plugin contributions", async () => {

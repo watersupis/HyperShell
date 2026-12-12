@@ -94,18 +94,18 @@ export function createMainProcessLifecycle(
     attachWindowSecurityGuards(window as unknown as Electron.BrowserWindow, rendererUrl);
     logStartupStage("window.security-configured", performance.now() - securityStartedAt);
     const rendererLoadStartedAt = performance.now();
-    const webContents = window.webContents as unknown as import("electron").WebContents;
-    webContents.once("did-finish-load", () => {
+    const webContents = window.webContents as unknown as Partial<import("electron").WebContents> | undefined;
+    webContents?.once?.("did-finish-load", () => {
       logStartupStage("renderer.loaded", performance.now() - rendererLoadStartedAt);
     });
-    webContents.once("dom-ready", () => {
+    webContents?.once?.("dom-ready", () => {
       logStartupStage("renderer.dom-ready", performance.now() - rendererLoadStartedAt);
     });
-    (window as unknown as Electron.BrowserWindow).once("ready-to-show", () => {
+    (window as unknown as Partial<Electron.BrowserWindow>).once?.("ready-to-show", () => {
       logStartupStage("window.ready-to-show", performance.now() - rendererLoadStartedAt);
       deps.onWindowReadyToShow?.();
     });
-    webContents.once("did-fail-load", (_event, errorCode, errorDescription, validatedURL, isMainFrame) => {
+    webContents?.once?.("did-fail-load", (_event, errorCode, errorDescription, validatedURL, isMainFrame) => {
       if (isMainFrame) {
         logStartupStage(`renderer.load.failed:${errorCode}:${errorDescription}:${validatedURL}`);
       }

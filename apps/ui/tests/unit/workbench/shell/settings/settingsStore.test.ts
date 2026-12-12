@@ -212,6 +212,9 @@ describe("settingsStore tab title colors", () => {
 
     expect(settingsStore.getState().settings.appearance).toEqual({
       appTheme: "mocha",
+      preferredDarkTheme: "mocha",
+      preferredLightTheme: "default-light",
+      syncTerminalTheme: false,
       tabTitleColors: { claude: "orange" },
     });
   });

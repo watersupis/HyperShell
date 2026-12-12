@@ -59,6 +59,34 @@ export function withOpenDatabase<T>(
   }
 }
 
+function migrateLegacyRuntimeData(db: SqliteDatabase): void {
+  db.exec(`
+    UPDATE saved_sessions
+    SET plugin_data_json = json_set(
+      plugin_data_json,
+      '$."local-terminal".claudeSessionId',
+      claude_session_id
+    )
+    WHERE claude_session_id IS NOT NULL
+      AND json_extract(plugin_data_json, '$."local-terminal".claudeSessionId') IS NULL
+  `);
+
+  const hasLegacySnippets = db.prepare(
+    "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'snippets'"
+  ).get();
+  if (hasLegacySnippets) {
+    db.transaction(() => {
+      db.exec(`
+        INSERT OR IGNORE INTO plugin_storage (plugin_id, collection, key, value_json)
+          SELECT '__legacy__', 'hypershell.command-snippets.v1', id,
+          json_object('id', id, 'name', name, 'body', body)
+        FROM snippets
+      `);
+      db.exec("DROP TABLE snippets");
+    })();
+  }
+}
+
 const LATEST_SCHEMA_VERSION = 23;
 
 export function openDatabase(databasePath = ":memory:"): SqliteDatabase {
@@ -78,6 +106,7 @@ export function openDatabase(databasePath = ":memory:"): SqliteDatabase {
     | undefined;
   const currentSchemaVersion = Number(schemaVersionRow?.user_version ?? 0);
   if (currentSchemaVersion >= LATEST_SCHEMA_VERSION) {
+    migrateLegacyRuntimeData(db);
     return db;
   }
   db.exec(readMigration("001_init.sql"));
@@ -161,20 +190,7 @@ export function openDatabase(databasePath = ":memory:"): SqliteDatabase {
 
   // Migration 023: unified structured application and plugin logs.
   execGuardedStatements(db, readMigration("023_project_logs.sql"));
-  const hasLegacySnippets = db.prepare(
-    "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'snippets'"
-  ).get();
-  if (hasLegacySnippets) {
-    db.transaction(() => {
-      db.exec(`
-        INSERT OR IGNORE INTO plugin_storage (plugin_id, collection, key, value_json)
-          SELECT '__legacy__', 'hypershell.command-snippets.v1', id,
-          json_object('id', id, 'name', name, 'body', body)
-        FROM snippets
-      `);
-      db.exec("DROP TABLE snippets");
-    })();
-  }
+  migrateLegacyRuntimeData(db);
 
   db.pragma(`user_version = ${LATEST_SCHEMA_VERSION}`);
 

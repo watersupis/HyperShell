@@ -1,12 +1,14 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { appendProjectLog, projectLogStore } from "../../../../src/workbench/logs/projectLogStore";
 
 describe("projectLogStore", () => {
   afterEach(() => {
+    vi.useRealTimers();
     projectLogStore.getState().clear();
   });
 
   it("stores structured entries and persists them for the next app load", () => {
+    vi.useFakeTimers();
     appendProjectLog("error", "plugin:example", "connection failed", { code: "ECONNRESET" });
 
     const [entry] = projectLogStore.getState().entries;
@@ -15,6 +17,7 @@ describe("projectLogStore", () => {
       source: "plugin:example",
       message: 'connection failed {"code":"ECONNRESET"}',
     });
+    vi.advanceTimersByTime(1000);
     expect(JSON.parse(localStorage.getItem("hypershell.project-logs.v1") ?? "[]")).toContainEqual(entry);
   });
 

@@ -39,7 +39,7 @@ describe("process manager refresh", () => {
     row.click();
     expect(refreshInterval.value).toBe("0");
     expect(row.getAttribute("aria-selected")).toBe("true");
-    expect(window.getComputedStyle(commandCell).whiteSpace).toBe("normal");
+    expect(window.getComputedStyle(commandCell).whiteSpace).toBe("pre-wrap");
 
     const refresh = document.querySelector<HTMLButtonElement>('button[aria-label="立即刷新"]');
     if (!refresh) throw new Error("Refresh button did not render");
