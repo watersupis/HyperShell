@@ -13,7 +13,7 @@ describe("process manager refresh", () => {
     document.documentElement.lang = "zh-CN";
     let processListCalls = 0;
     const inspect = vi.fn(async (_sessionId: string, action: string) => {
-      if (action === "process-inspect") {
+      if (action === "process-details") {
         return "CWD=/srv/app\nEXE=/usr/bin/node\nCMD=node server.js";
       }
       processListCalls += 1;
