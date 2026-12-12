@@ -23,6 +23,7 @@
     "release:manifest": "node ../../.tools/release/write-release-manifest.mjs --artifacts-dir release",
     "start": "electron .",
     "start:native": "pnpm run rebuild:native && electron .",
+    "mcp:serve": "pnpm run build && electron . --mcp-only",
     "test": "vitest",
     "test:e2e": "playwright test --config playwright.electron.config.ts",
     "test:e2e:headed": "playwright test --config playwright.electron.config.ts --headed",

@@ -356,4 +356,44 @@ describe("createMainProcessLifecycle", () => {
     expect(thirdHostMonitor.stop).toHaveBeenCalledTimes(1);
     expect(thirdTray.destroy).toHaveBeenCalledTimes(1);
   });
+
+  it("supports headless --mcp-only bootstrap without creating a window until requested", async () => {
+    const app = createFakeApp();
+    const ipcMain = { handle: vi.fn() };
+    const window = createWindow("headless-window") as unknown as Parameters<typeof createMainProcessLifecycle>[0]["createMainWindow"] extends () => infer W ? W : never;
+    const createMainWindow = vi.fn(() => window);
+    const tray = { destroy: vi.fn() };
+    const createTraySpy = vi.fn(() => tray);
+    const hostMonitor = { start: vi.fn(), stop: vi.fn() };
+    const createHostMonitorSpy = vi.fn(() => hostMonitor);
+    const cleanup = vi.fn();
+    const registerIpc = vi.fn(() => cleanup);
+
+    const lifecycle = createMainProcessLifecycle({
+      app,
+      ipcMain,
+      createMainWindow,
+      createTray: createTraySpy,
+      createHostMonitor: createHostMonitorSpy,
+      registerIpc,
+      getRendererUrl: () => "http://localhost:5173",
+      headless: true,
+    });
+
+    await lifecycle.bootstrap();
+
+    expect(registerIpc).toHaveBeenCalledTimes(1);
+    expect(createMainWindow).not.toHaveBeenCalled();
+    expect(createHostMonitorSpy).not.toHaveBeenCalled();
+    expect(createTraySpy).toHaveBeenCalledTimes(1);
+
+    lifecycle.showOrCreateMainWindow();
+
+    expect(createMainWindow).toHaveBeenCalledTimes(1);
+    expect(hostMonitor.start).toHaveBeenCalledTimes(1);
+
+    app.emit("before-quit");
+    app.emit("will-quit");
+    expect(cleanup).toHaveBeenCalledTimes(1);
+  });
 });

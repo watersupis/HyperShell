@@ -37,11 +37,14 @@ export interface MainProcessLifecycleDeps {
   registerIpc: (ipcMain: IpcMainLike, options: RegisterIpcOptions) => () => void;
   getRendererUrl: () => string;
   onWindowReadyToShow?: () => void;
+  headless?: boolean;
+  noTray?: boolean;
 }
 
 export interface MainProcessLifecycle {
   bootstrap(): Promise<void>;
   activate(): void;
+  showOrCreateMainWindow(): void;
   beforeQuit(): void;
   willQuit(): void;
 }
@@ -127,12 +130,26 @@ export function createMainProcessLifecycle(
     isBootstrapped = false;
   }
 
-  function activate(): void {
+  function showOrCreateMainWindow(): void {
     if (!mainWindow || mainWindow.isDestroyed()) {
       const nextWindow = createAndLoadMainWindow();
-      mainTray?.destroy();
-      mainTray = deps.createTray(nextWindow);
+      editorWindowManager.setParentWindow(nextWindow as unknown as import("electron").BrowserWindow);
+      editorWindowManager.setRendererUrl(deps.getRendererUrl());
+      if (!hostMonitor) {
+        hostMonitor = deps.createHostMonitor();
+        hostMonitor.start();
+      }
+      if (!deps.noTray) {
+        mainTray?.destroy();
+        mainTray = deps.createTray(nextWindow);
+      }
+      return;
     }
+    mainWindow.show();
+  }
+
+  function activate(): void {
+    showOrCreateMainWindow();
   }
 
   function beforeQuit(): void {
@@ -191,6 +208,38 @@ export function createMainProcessLifecycle(
     });
     logStartupStage("ipc.registered", performance.now() - ipcStartedAt);
 
+    if (deps.headless) {
+      if (!deps.noTray) {
+        const lazyTrayWindow: TrayWindowLike = {
+          show: () => showOrCreateMainWindow(),
+          hide: () => {
+            if (mainWindow && !mainWindow.isDestroyed()) {
+              mainWindow.hide();
+            }
+          },
+          isVisible: () => Boolean(mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible()),
+          isDestroyed: () => !mainWindow || mainWindow.isDestroyed(),
+          webContents: {
+            isDestroyed: () => !mainWindow || mainWindow.isDestroyed() || mainWindow.webContents.isDestroyed(),
+            send: (channel, ...args) => {
+              if (!mainWindow || mainWindow.isDestroyed()) {
+                showOrCreateMainWindow();
+                return;
+              }
+              if (!mainWindow.webContents.isDestroyed()) {
+                mainWindow.webContents.send(channel, ...args);
+              }
+            },
+          },
+        };
+        mainTray = deps.createTray(lazyTrayWindow);
+        logStartupStage("tray.created");
+      }
+      isBootstrapped = true;
+      logStartupStage("lifecycle.finished.headless", performance.now() - bootstrapStartedAt);
+      return;
+    }
+
     const hostMonitorStartedAt = performance.now();
     hostMonitor = deps.createHostMonitor();
     logStartupStage("host-monitor.created", performance.now() - hostMonitorStartedAt);
@@ -200,8 +249,10 @@ export function createMainProcessLifecycle(
     logStartupStage("renderer.load.dispatched", performance.now() - windowStartedAt);
     editorWindowManager.setParentWindow(window as unknown as import("electron").BrowserWindow);
     editorWindowManager.setRendererUrl(deps.getRendererUrl());
-    mainTray = deps.createTray(window);
-    logStartupStage("tray.created");
+    if (!deps.noTray) {
+      mainTray = deps.createTray(window);
+      logStartupStage("tray.created");
+    }
     hostMonitor.start();
     logStartupStage("host-monitor.started");
     isBootstrapped = true;
@@ -211,6 +262,7 @@ export function createMainProcessLifecycle(
   return {
     bootstrap,
     activate,
+    showOrCreateMainWindow,
     beforeQuit,
     willQuit
   };

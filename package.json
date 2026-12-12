@@ -15,6 +15,7 @@
     "build:desktop": "pnpm --filter @hypershell/desktop run build:bundle",
     "dev": "pnpm --filter @hypershell/desktop run dev",
     "start": "pnpm --filter @hypershell/desktop run start",
+    "mcp:serve": "pnpm --filter @hypershell/desktop run mcp:serve",
     "test": "vitest run",
     "lint": "node .tools/plugins/check-boundaries.mjs && node --test .tools/plugins/check-boundaries.test.mjs && eslint .",
     "ci:build": "pnpm build",

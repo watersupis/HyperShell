@@ -34,6 +34,9 @@ import { getOrCreateDatabase } from "../platform/storage/database";
 import { performance } from "node:perf_hooks";
 
 const SESSION_RECOVERY_SAVE_INTERVAL_MS = 30_000;
+const MCP_ONLY_MODE =
+  process.argv.includes("--mcp-only") || process.env.HYPERSHELL_MCP_ONLY === "1";
+const NO_TRAY_MODE = process.argv.includes("--no-tray");
 
 let savedSessionRepository:
   | ReturnType<typeof createSavedSessionRepositoryFromDatabase>
@@ -131,6 +134,8 @@ const mainProcessLifecycle = createMainProcessLifecycle({
   createHostMonitor,
   registerIpc,
   getRendererUrl,
+  headless: MCP_ONLY_MODE,
+  noTray: NO_TRAY_MODE,
   onWindowReadyToShow: () => {
     if (autoBackupScheduled) return;
     autoBackupScheduled = true;
@@ -151,24 +156,43 @@ const mainProcessLifecycle = createMainProcessLifecycle({
 });
 
 async function bootstrap(): Promise<void> {
+  if (!process.env.HYPERSHELL_DATA_DIR) {
+    const gotLock = app.requestSingleInstanceLock();
+    if (!gotLock) {
+      app.quit();
+      return;
+    }
+    app.on("second-instance", (_event, argv) => {
+      if (!argv.includes("--mcp-only")) {
+        mainProcessLifecycle.showOrCreateMainWindow();
+      }
+    });
+  }
+
   logStartupStage("bootstrap.begin");
-  const menuStartedAt = performance.now();
-  createAppMenu();
-  logStartupStage("app-menu.created", performance.now() - menuStartedAt);
+  if (!MCP_ONLY_MODE) {
+    const menuStartedAt = performance.now();
+    createAppMenu();
+    logStartupStage("app-menu.created", performance.now() - menuStartedAt);
+  }
 
   const lifecycleStartedAt = performance.now();
   await mainProcessLifecycle.bootstrap();
   logStartupStage("lifecycle.bootstrap.finished", performance.now() - lifecycleStartedAt);
 
-  const updateStartedAt = performance.now();
-  getUpdateService().start();
-  logStartupStage("update-service.started", performance.now() - updateStartedAt);
+  if (MCP_ONLY_MODE) {
+    console.info("[hypershell] Running in headless --mcp-only mode (no window).");
+  } else {
+    const updateStartedAt = performance.now();
+    getUpdateService().start();
+    logStartupStage("update-service.started", performance.now() - updateStartedAt);
 
-  if (!sessionRecoveryTimer) {
-    sessionRecoveryTimer = setInterval(
-      persistSessionRecoverySnapshot,
-      SESSION_RECOVERY_SAVE_INTERVAL_MS
-    );
+    if (!sessionRecoveryTimer) {
+      sessionRecoveryTimer = setInterval(
+        persistSessionRecoverySnapshot,
+        SESSION_RECOVERY_SAVE_INTERVAL_MS
+      );
+    }
   }
 
   if (process.platform === "win32" || process.platform === "linux") {
@@ -191,6 +215,9 @@ app.on("before-quit", () => {
 });
 
 app.on("window-all-closed", () => {
+  if (MCP_ONLY_MODE) {
+    return;
+  }
   if (process.platform !== "darwin") {
     app.quit();
   }
