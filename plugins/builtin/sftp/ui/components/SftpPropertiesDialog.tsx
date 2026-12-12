@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 
 import type { SftpEntry } from "@hypershell/plugin-api";
-import { formatDate, formatFileSize, getParentPath } from "../utils/fileUtils";
+import { formatDate, formatFileSize, getParentPath, getSftpEntryType } from "../utils/fileUtils";
 import { useSftpI18n } from "../hostServices";
 
 export interface SftpPropertiesDialogProps {
@@ -157,7 +157,7 @@ export function SftpPropertiesDialog({
     }
   };
 
-  const typeLabel = entry ? t(entry.isDirectory ? "Directory" : "File") : "—";
+  const typeLabel = entry ? t(getSftpEntryType(entry)) : "—";
   const sizeLabel = entry
     ? `${formatFileSize(entry.size)} (${entry.size.toLocaleString()} ${t("bytes")})`
     : "—";

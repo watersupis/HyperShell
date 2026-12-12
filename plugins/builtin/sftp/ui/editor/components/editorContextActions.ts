@@ -23,21 +23,22 @@ const separator: ContextMenuAction = { separator: true, label: "", action: () =>
 
 export function buildEditorContextActions(
   snapshot: EditorContextSnapshot,
-  handlers: EditorContextHandlers
+  handlers: EditorContextHandlers,
+  t: (key: string) => string = (key) => key
 ): ContextMenuAction[] {
   return [
-    { label: "Cut", shortcut: "Ctrl+X", action: handlers.onCut, disabled: !snapshot.hasSelection },
-    { label: "Copy", shortcut: "Ctrl+C", action: handlers.onCopy, disabled: !snapshot.hasSelection },
-    { label: "Paste", shortcut: "Ctrl+V", action: handlers.onPaste },
+    { label: t("Cut"), shortcut: "Ctrl+X", action: handlers.onCut, disabled: !snapshot.hasSelection },
+    { label: t("Copy"), shortcut: "Ctrl+C", action: handlers.onCopy, disabled: !snapshot.hasSelection },
+    { label: t("Paste"), shortcut: "Ctrl+V", action: handlers.onPaste },
     separator,
-    { label: "Select All", shortcut: "Ctrl+A", action: handlers.onSelectAll },
+    { label: t("Select All"), shortcut: "Ctrl+A", action: handlers.onSelectAll },
     separator,
-    { label: "Undo", shortcut: "Ctrl+Z", action: handlers.onUndo, disabled: !snapshot.canUndo },
-    { label: "Redo", shortcut: "Ctrl+Y", action: handlers.onRedo, disabled: !snapshot.canRedo },
+    { label: t("Undo"), shortcut: "Ctrl+Z", action: handlers.onUndo, disabled: !snapshot.canUndo },
+    { label: t("Redo"), shortcut: "Ctrl+Y", action: handlers.onRedo, disabled: !snapshot.canRedo },
     separator,
-    { label: "Find / Replace", shortcut: "Ctrl+F", action: handlers.onFind },
-    { label: "Go to Line", action: handlers.onGotoLine },
+    { label: t("Find / Replace"), shortcut: "Ctrl+F", action: handlers.onFind },
+    { label: t("Go to Line"), action: handlers.onGotoLine },
     separator,
-    { label: "Save", shortcut: "Ctrl+S", action: handlers.onSave, disabled: !snapshot.canSave },
+    { label: t("Save"), shortcut: "Ctrl+S", action: handlers.onSave, disabled: !snapshot.canSave },
   ];
 }

@@ -5,20 +5,15 @@ import { createPortal } from "react-dom";
 import { toast } from "sonner";
 
 import type { TransferJobStatus } from "@hypershell/plugin-api";
-import { resolveTransferConflict } from "../resolveTransferConflict";
 import { refreshTransfers } from "../transferEventCoordinator";
 import { transferStore, type TransferStoreTransfer } from "../transferStore";
-import { transferRowControls } from "../transferRowControls";
 import { toErrorMessage } from "../utils/errorUtils";
-import { formatFileSize } from "../utils/fileUtils";
-import { TransferConflictActions } from "./TransferConflictActions";
-import { useSftpSetting, useSftpI18n, useSftpUiHost, SftpUiHostProvider } from "../hostServices";
+import { compactPath, formatFileSize } from "../utils/fileUtils";
+import { useSftpI18n, useSftpUiHost, SftpUiHostProvider } from "../hostServices";
 import type { PluginUiHostServices } from "@hypershell/plugin-api";
 
-const RECENT_TRANSFER_WINDOW_MS = 120000;
-const MAX_VISIBLE_TRANSFERS = 1;
 const DRAG_MARGIN_PX = 8;
-const AUTO_MINIMIZE_IDLE_MS = 120000;
+const AUTO_CLOSE_DELAY_MS = 900;
 
 interface DragSession {
   pointerId: number;
@@ -36,6 +31,10 @@ function isRunningStatus(status: TransferJobStatus): boolean {
   return status === "queued" || status === "active" || status === "paused" || status === "interrupted";
 }
 
+function isTerminalStatus(status: TransferJobStatus): boolean {
+  return status === "completed" || status === "failed";
+}
+
 function percentage(bytesTransferred: number, totalBytes: number): number {
   if (totalBytes <= 0) {
     return 0;
@@ -44,15 +43,15 @@ function percentage(bytesTransferred: number, totalBytes: number): number {
   return Math.max(0, Math.min(100, (bytesTransferred / totalBytes) * 100));
 }
 
-function formatRate(bytesPerSecond: number): string {
+function formatRate(bytesPerSecond: number, t: (key: string) => string): string {
   if (!Number.isFinite(bytesPerSecond) || bytesPerSecond <= 0) {
-    return "Calculating...";
+    return t("Calculating...");
   }
 
   return `${formatFileSize(bytesPerSecond)}/s`;
 }
 
-function formatEta(transfer: TransferStoreTransfer): string | null {
+function formatEta(transfer: TransferStoreTransfer, t: (key: string) => string): string | null {
   if (transfer.totalBytes <= 0 || transfer.speed <= 0) {
     return null;
   }
@@ -61,16 +60,18 @@ function formatEta(transfer: TransferStoreTransfer): string | null {
     Math.max(0, transfer.totalBytes - transfer.bytesTransferred) / transfer.speed
   );
   if (!Number.isFinite(remainingSeconds) || remainingSeconds <= 0) {
-    return "Almost done";
+    return t("Almost done");
   }
 
   if (remainingSeconds < 60) {
-    return `${remainingSeconds}s left`;
+    return t("{count}s left").replace("{count}", String(remainingSeconds));
   }
 
   const minutes = Math.floor(remainingSeconds / 60);
   const seconds = remainingSeconds % 60;
-  return seconds === 0 ? `${minutes}m left` : `${minutes}m ${seconds}s left`;
+  return seconds === 0
+    ? t("{count}m left").replace("{count}", String(minutes))
+    : t("{minutes}m {seconds}s left").replace("{minutes}", String(minutes)).replace("{seconds}", String(seconds));
 }
 
 function getTransferName(transfer: TransferStoreTransfer): string {
@@ -79,246 +80,131 @@ function getTransferName(transfer: TransferStoreTransfer): string {
   return segments[segments.length - 1] || preferredPath;
 }
 
-function getTransferCaption(transfer: TransferStoreTransfer): string {
+function getParentPath(path: string): string {
+  const separator = Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\"));
+  return separator <= 0 ? path.slice(0, 1) || path : path.slice(0, separator);
+}
+
+function getTransferCaption(transfer: TransferStoreTransfer, t: (key: string) => string): string {
   if (transfer.status === "queued") {
-    return transfer.type === "upload" ? "Waiting to upload" : "Waiting to download";
+    return t(transfer.type === "upload" ? "Waiting to upload" : "Waiting to download");
   }
 
   if (transfer.status === "paused") {
-    return isPausedByUser(transfer) ? "Paused by user" : "Waiting for conflict resolution";
+    return t(isPausedByUser(transfer) ? "Paused by user" : "Waiting for conflict resolution");
   }
 
   if (transfer.status === "interrupted") {
-    return "Connection lost — resume available";
+    return t("Connection lost — resume available");
   }
 
   if (transfer.status === "failed") {
-    return transfer.error?.trim() || "Transfer failed";
+    const error = transfer.error?.trim();
+    if (!error) return t("Transfer failed");
+    if (/no such file|enoent/i.test(error)) {
+      if (transfer.type === "upload" && error.includes(transfer.localPath)) return t("Source file not found");
+      if (transfer.type === "download" && error.includes(transfer.remotePath)) return t("Remote file not found");
+      return `${t("Transfer failed")}: ${error}`;
+    }
+    if (/permission denied|eacces/i.test(error)) return t("Permission denied");
+    return error;
   }
 
   if (transfer.status === "completed") {
-    return transfer.type === "upload" ? "Upload finished" : "Download finished";
+    return t(transfer.type === "upload" ? "Upload finished" : "Download finished");
   }
 
-  return transfer.type === "upload" ? "Uploading" : "Downloading";
-}
-
-function sortTransfers(left: TransferStoreTransfer, right: TransferStoreTransfer): number {
-  const leftRunning = isRunningStatus(left.status);
-  const rightRunning = isRunningStatus(right.status);
-
-  if (leftRunning !== rightRunning) {
-    return leftRunning ? -1 : 1;
-  }
-
-  return right.updatedAt - left.updatedAt;
-}
-
-function isCancelledByUser(transfer: TransferStoreTransfer): boolean {
-  return transfer.status === "failed" && transfer.userInitiated === true;
+  return t(transfer.type === "upload" ? "Uploading" : "Downloading");
 }
 
 function isPausedByUser(transfer: TransferStoreTransfer): boolean {
   return transfer.status === "paused" && transfer.userInitiated === true;
 }
 
-function TransferGlyph({
-  type,
-  running
-}: {
-  type: TransferStoreTransfer["type"];
-  running: boolean;
-}) {
-  return (
-    <div
-      className="relative flex h-7 w-7 items-center justify-center rounded-lg border border-accent/30 bg-sky-500/10 text-sky-200"
-    >
-      {running ? (
-        <motion.span
-          className="absolute inset-0 rounded-lg bg-accent/8"
-          animate={{ scale: [1, 1.15, 1], opacity: [0.2, 0.5, 0.2] }}
-          transition={{ duration: 1.8, repeat: Number.POSITIVE_INFINITY, ease: "easeInOut" }}
-        />
-      ) : null}
-      <svg width="14" height="14" viewBox="0 0 18 18" fill="none" className="relative z-10">
-        {type === "upload" ? (
-          <>
-            <path d="M9 13.75V4.25" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
-            <path
-              d="M5.75 7.5L9 4.25L12.25 7.5"
-              stroke="currentColor"
-              strokeWidth="1.8"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            />
-          </>
-        ) : (
-          <>
-            <path d="M9 4.25V13.75" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
-            <path
-              d="M5.75 10.5L9 13.75L12.25 10.5"
-              stroke="currentColor"
-              strokeWidth="1.8"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            />
-          </>
-        )}
-      </svg>
-    </div>
-  );
+function getStatusLabel(status: TransferStoreTransfer["status"], t: (key: string) => string): string {
+  const labels: Record<TransferStoreTransfer["status"], string> = {
+    queued: "Queued",
+    active: "In progress",
+    paused: "Paused",
+    interrupted: "Interrupted",
+    completed: "Completed",
+    failed: "Failed"
+  };
+  return t(labels[status]);
 }
 
 function TransferRow({
   transfer,
-  cancelling,
-  pausing,
-  resuming,
-  retrying,
-  hasConflict,
-  onCancel,
-  onPause,
-  onResume,
-  onRetry,
-  onResolveConflict
+  hasConflict
 }: {
   transfer: TransferStoreTransfer;
-  cancelling: boolean;
-  pausing: boolean;
-  resuming: boolean;
-  retrying: boolean;
   hasConflict: boolean;
-  onCancel: (transferId: string) => Promise<void>;
-  onPause: (transferId: string) => Promise<void>;
-  onResume: (transferId: string) => Promise<void>;
-  onRetry: (transferId: string) => Promise<void>;
-  onResolveConflict: (transferId: string, resolution: "overwrite" | "skip" | "rename", applyToAll: boolean) => void;
 }) {
   const running = isRunningStatus(transfer.status);
-  const controls = transferRowControls(transfer, hasConflict);
   const progress = percentage(transfer.bytesTransferred, transfer.totalBytes);
-  const eta = formatEta(transfer);
+  const { t } = useSftpI18n();
+  const eta = formatEta(transfer, t);
   const progressLabel =
     transfer.totalBytes > 0
-      ? `${formatFileSize(transfer.bytesTransferred)} of ${formatFileSize(transfer.totalBytes)}`
+      ? t("{transferred} of {total}").replace("{transferred}", formatFileSize(transfer.bytesTransferred)).replace("{total}", formatFileSize(transfer.totalBytes))
       : formatFileSize(transfer.bytesTransferred);
 
   return (
-    <div className="rounded-xl border border-accent/8 bg-sky-950/20 px-2.5 py-2">
-      <div className="flex items-center gap-2.5">
-        <TransferGlyph type={transfer.type} running={running} />
-
+    <div className="rounded-lg border border-border-bright bg-base-800 px-3 py-3">
+      <div className="flex items-center">
         <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-1.5">
-            <p className="truncate text-xs font-medium text-text-primary">{getTransferName(transfer)}</p>
+          <div className="flex min-w-0 items-center gap-1.5">
+            <p className="min-w-0 flex-1 truncate text-xs font-medium text-text-primary">{getTransferName(transfer)}</p>
             <span
               className={[
-                "rounded px-1.5 py-px text-[9px] font-semibold uppercase tracking-wider",
+                "shrink-0 whitespace-nowrap rounded px-1.5 py-px text-[10px] font-semibold leading-4",
                 transfer.status === "completed"
-                  ? "bg-sky-500/15 text-sky-200"
+                  ? "bg-success/15 text-success"
                   : transfer.status === "failed"
-                    ? "bg-red-500/15 text-red-200"
+                    ? "bg-danger/15 text-danger"
                     : transfer.status === "interrupted"
-                      ? "bg-yellow-500/15 text-yellow-200"
+                      ? "bg-warning/15 text-warning"
                       : transfer.status === "paused"
-                        ? "bg-amber-500/15 text-amber-100"
-                        : "bg-accent/10 text-sky-300/80"
+                        ? "bg-warning/15 text-warning"
+                        : "bg-accent/10 text-accent"
               ].join(" ")}
             >
-              {hasConflict ? "conflict" : transfer.status}
+              {hasConflict ? t("Conflict") : getStatusLabel(transfer.status, t)}
             </span>
           </div>
 
-          <p className="mt-0.5 truncate text-[10px] text-text-secondary">{getTransferCaption(transfer)}</p>
+          <p className="mt-1 truncate text-xs text-text-secondary">{getTransferCaption(transfer, t)}</p>
 
-          {hasConflict ? (
-            <TransferConflictActions transferId={transfer.transferId} onResolve={onResolveConflict} />
-          ) : (
           <div className="mt-1.5">
-            <div className="mb-1 flex items-center justify-between text-[10px] text-text-secondary">
+          <div className="mb-1 flex items-center justify-between text-xs text-text-secondary">
               <span>{progressLabel}</span>
-              <span>{running ? formatRate(transfer.speed) : transfer.status === "completed" ? "Done" : "Stopped"}</span>
+              <span>{running ? formatRate(transfer.speed, t) : transfer.status === "completed" ? t("Done") : t("Stopped")}</span>
             </div>
 
-            <div className="relative h-1.5 overflow-hidden rounded-full bg-accent-glow">
-              <motion.div
-                className="absolute inset-y-0 left-0 rounded-full bg-[linear-gradient(90deg,var(--color-accent-dim),var(--color-accent))]"
-                initial={false}
-                animate={{ width: `${progress}%` }}
-                transition={{ type: "spring", stiffness: 130, damping: 24, mass: 0.5 }}
-              />
-              {running ? (
+            <div className="flex items-center gap-2">
+              <div className="relative h-2 min-w-0 flex-1 overflow-hidden rounded-full bg-base-700">
                 <motion.div
-                  className="absolute inset-y-0 left-0 w-12 rounded-full bg-[linear-gradient(90deg,transparent,rgba(255,255,255,0.3),transparent)]"
-                  animate={{ x: ["-20%", "220%"] }}
-                  transition={{ duration: 1.4, repeat: Number.POSITIVE_INFINITY, ease: "linear" }}
+                  className="absolute inset-y-0 left-0 rounded-full bg-accent"
+                  initial={false}
+                  animate={{ width: `${progress}%` }}
+                  transition={{ type: "spring", stiffness: 130, damping: 24, mass: 0.5 }}
                 />
-              ) : null}
+                {running ? (
+                  <motion.div
+                    className="absolute inset-y-0 left-0 w-12 rounded-full bg-[linear-gradient(90deg,transparent,rgba(255,255,255,0.3),transparent)]"
+                    animate={{ x: ["-20%", "220%"] }}
+                    transition={{ duration: 1.4, repeat: Number.POSITIVE_INFINITY, ease: "linear" }}
+                  />
+                ) : null}
+              </div>
+              <span className="w-9 shrink-0 text-right text-xs text-text-secondary">
+                {transfer.totalBytes > 0 ? `${Math.round(progress)}%` : t("Preparing")}
+              </span>
             </div>
-
-            <div className="mt-1 flex items-center justify-between text-[10px] text-text-secondary">
-              <span>{transfer.totalBytes > 0 ? `${Math.round(progress)}%` : "Preparing"}</span>
-              <span>{eta ?? (transfer.status === "active" ? "Transferring" : " ")}</span>
-            </div>
+            <div className="mt-1 text-right text-xs text-text-secondary">{eta ?? (transfer.status === "active" ? t("Transferring") : " ")}</div>
           </div>
-          )}
         </div>
 
-        {controls.pause || controls.resume || controls.cancel ? (
-          <div className="flex flex-col gap-1">
-            {controls.pause ? (
-              <button
-                type="button"
-                disabled={pausing || resuming || cancelling}
-                className="rounded border border-accent/15 bg-sky-500/8 px-2 py-0.5 text-[10px] text-sky-200/70 transition-colors hover:border-accent/30 hover:text-sky-100 disabled:cursor-not-allowed disabled:opacity-50"
-                onClick={() => {
-                  void onPause(transfer.transferId);
-                }}
-              >
-                {pausing ? "..." : "Pause"}
-              </button>
-            ) : null}
-            {controls.resume ? (
-              <button
-                type="button"
-                disabled={resuming || pausing || cancelling}
-                className="rounded border border-accent/15 bg-sky-500/8 px-2 py-0.5 text-[10px] text-sky-200/70 transition-colors hover:border-accent/30 hover:text-sky-100 disabled:cursor-not-allowed disabled:opacity-50"
-                onClick={() => {
-                  void onResume(transfer.transferId);
-                }}
-              >
-                {resuming ? "..." : "Resume"}
-              </button>
-            ) : null}
-            {controls.cancel ? (
-              <button
-                type="button"
-                disabled={cancelling || pausing || resuming}
-                className="rounded border border-white/8 bg-white/4 px-2 py-0.5 text-[10px] text-text-secondary transition-colors hover:border-red-400/25 hover:text-red-300 disabled:cursor-not-allowed disabled:opacity-50"
-                onClick={() => {
-                  void onCancel(transfer.transferId);
-                }}
-              >
-                {cancelling ? "..." : "Cancel"}
-              </button>
-            ) : null}
-          </div>
-        ) : null}
-
-        {controls.retry ? (
-          <div className="flex flex-col gap-1">
-            <button
-              type="button"
-              disabled={retrying}
-              className="rounded border border-accent/15 bg-sky-500/8 px-2 py-0.5 text-[10px] text-blue-300/70 transition-colors hover:border-blue-400/30 hover:text-blue-100 disabled:cursor-not-allowed disabled:opacity-50"
-              onClick={() => {
-                void onRetry(transfer.transferId);
-              }}
-            >
-              {retrying ? "..." : "Resume"}
-            </button>
-          </div>
-        ) : null}
       </div>
     </div>
   );
@@ -335,112 +221,79 @@ export function TransferPopup({ host }: { host: PluginUiHostServices }) {
 function TransferPopupContent() {
   const { t } = useSftpI18n();
   const host = useSftpUiHost();
-  const usePopupTransferMonitor = useSftpSetting<boolean>("usePopupTransferMonitor");
-  const autoHideCompletedTransfers = useSftpSetting<boolean>("autoHideCompletedTransfers");
   const transfers = useStore(transferStore, (state) => state.transfers);
-  const activeCount = useStore(transferStore, (state) => state.activeCount);
+  const currentGroupId = useStore(transferStore, (state) => state.currentGroupId);
   const panelOpen = useStore(transferStore, (state) => state.panelOpen);
   const setPanelOpen = useStore(transferStore, (state) => state.setPanelOpen);
-  const [now, setNow] = useState(() => Date.now());
+  const setCurrentGroupId = useStore(transferStore, (state) => state.setCurrentGroupId);
   const [dragOffset, setDragOffset] = useState({ x: 0, y: 0 });
   const [dragSession, setDragSession] = useState<DragSession | null>(null);
+  const [detailsExpanded, setDetailsExpanded] = useState(false);
   const [pendingOps, setPendingOps] = useState<Map<string, "cancel" | "pause" | "resume" | "retry">>(() => new Map());
   const conflictIds = useStore(transferStore, (state) => state.conflictIds);
-  const [lastInteractionAt, setLastInteractionAt] = useState(() => Date.now());
   const popupContainerRef = useRef<HTMLDivElement | null>(null);
 
-  const { runningTransfers, queuedTransfers, pausedTransfers, recentTransfers } = useMemo(() => {
-    const running: TransferStoreTransfer[] = [];
-    const queued: TransferStoreTransfer[] = [];
-    const paused: TransferStoreTransfer[] = [];
-    const recent: TransferStoreTransfer[] = [];
-
-    for (const transfer of transfers) {
-      const isRunning = isRunningStatus(transfer.status);
-      if (isRunning) {
-        running.push(transfer);
-        if (transfer.status === "queued") { queued.push(transfer); }
-        if (transfer.status === "paused") { paused.push(transfer); }
-        recent.push(transfer);
-      } else if (
-        !isCancelledByUser(transfer)
-        && transfer.completedAt != null
-        && now - transfer.completedAt < RECENT_TRANSFER_WINDOW_MS
-      ) {
-        recent.push(transfer);
-      }
-    }
-
-    recent.sort(sortTransfers);
-    return { runningTransfers: running, queuedTransfers: queued, pausedTransfers: paused, recentTransfers: recent };
-  }, [now, transfers]);
+  const batchTransfers = useMemo(
+    () => currentGroupId
+      ? transfers.filter((transfer) => (transfer.groupId ?? transfer.transferId) === currentGroupId)
+      : [],
+    [currentGroupId, transfers]
+  );
+  const runningTransfers = useMemo(
+    () => batchTransfers.filter((transfer) => isRunningStatus(transfer.status)),
+    [batchTransfers]
+  );
+  const finishedCount = batchTransfers.filter((transfer) => isTerminalStatus(transfer.status)).length;
+  const totalBytes = batchTransfers.reduce((sum, transfer) => sum + Math.max(0, transfer.totalBytes), 0);
+  const transferredBytes = batchTransfers.reduce((sum, transfer) => sum + Math.max(0, Math.min(transfer.bytesTransferred, transfer.totalBytes || transfer.bytesTransferred)), 0);
+  const batchProgress = batchTransfers.length > 0 && runningTransfers.length === 0
+    && batchTransfers.every((transfer) => transfer.status === "completed")
+    ? 100
+    : percentage(transferredBytes, totalBytes);
+  const batchConflictCount = batchTransfers.filter((transfer) => conflictIds.has(transfer.transferId)).length;
 
   useEffect(() => {
-    if (!usePopupTransferMonitor) {
-      return;
-    }
+    setDetailsExpanded(false);
+  }, [currentGroupId]);
 
-    if (!panelOpen && runningTransfers.length === 0 && recentTransfers.length === 0) {
+  useEffect(() => {
+    if (batchConflictCount > 0) setDetailsExpanded(true);
+  }, [batchConflictCount]);
+
+  useEffect(() => {
+    if (!currentGroupId || batchTransfers.length === 0) {
       return;
     }
 
     const interval = window.setInterval(() => {
       void refreshTransfers();
-    }, 3000);
+    }, 1000);
 
     return () => {
       window.clearInterval(interval);
     };
-  }, [panelOpen, recentTransfers.length, runningTransfers.length, usePopupTransferMonitor]);
+  }, [batchTransfers.length, currentGroupId]);
 
   useEffect(() => {
-    if (recentTransfers.length === 0) {
+    if (!currentGroupId || batchTransfers.length === 0 || runningTransfers.length > 0) {
       return;
     }
 
-    const interval = window.setInterval(() => {
-      setNow(Date.now());
-    }, 250);
-
-    return () => {
-      window.clearInterval(interval);
-    };
-  }, [recentTransfers.length]);
-
-  useEffect(() => {
-    if (!usePopupTransferMonitor || runningTransfers.length > 0 || recentTransfers.length === 0 || !panelOpen) {
-      return;
-    }
-
-    if (autoHideCompletedTransfers) {
-      setPanelOpen(false);
-      return;
-    }
-
-    const elapsed = Date.now() - lastInteractionAt;
-    const remaining = Math.max(0, AUTO_MINIMIZE_IDLE_MS - elapsed);
     const timeout = window.setTimeout(() => {
       setPanelOpen(false);
-    }, remaining);
+      setCurrentGroupId(null);
+    }, AUTO_CLOSE_DELAY_MS);
 
     return () => {
       window.clearTimeout(timeout);
     };
   }, [
-    autoHideCompletedTransfers,
-    lastInteractionAt,
-    panelOpen,
-    recentTransfers.length,
+    batchTransfers.length,
+    currentGroupId,
     runningTransfers.length,
     setPanelOpen,
-    usePopupTransferMonitor
+    setCurrentGroupId,
   ]);
-
-  useEffect(() => {
-    if (runningTransfers.length === 0 && recentTransfers.length > 0) {
-      setLastInteractionAt(Date.now());
-    }
-  }, [recentTransfers.length, runningTransfers.length]);
 
   useEffect(() => {
     if (!dragSession) {
@@ -498,7 +351,6 @@ function TransferPopupContent() {
     }
 
     event.preventDefault();
-    setLastInteractionAt(Date.now());
     const minOffsetX = dragOffset.x + DRAG_MARGIN_PX - rect.left;
     const maxOffsetX = dragOffset.x + window.innerWidth - DRAG_MARGIN_PX - rect.right;
     const minOffsetY = dragOffset.y + DRAG_MARGIN_PX - rect.top;
@@ -517,78 +369,6 @@ function TransferPopupContent() {
     });
   }, [dragOffset.x, dragOffset.y]);
 
-  const markInteraction = useCallback(() => {
-    setLastInteractionAt(Date.now());
-  }, [host]);
-
-  const cancelTransfer = useCallback(async (transferId: string) => {
-    if (!host.isAvailable()) {
-      toast.error("Cancel transfer is unavailable in this build. Restart HyperShell.");
-      return;
-    }
-
-    setPendingOps((current) => new Map(current).set(transferId, "cancel"));
-
-    try {
-      await host.sftp.transferCancel({ transferId });
-    } catch (error) {
-      toast.error(toErrorMessage(error, "Failed to cancel transfer"));
-    } finally {
-      setPendingOps((current) => { const next = new Map(current); next.delete(transferId); return next; });
-      void refreshTransfers();
-    }
-  }, [host]);
-
-  const pauseTransfer = useCallback(async (transferId: string) => {
-    if (!host.isAvailable()) {
-      toast.error("Pause transfer is unavailable in this build. Restart HyperShell.");
-      return;
-    }
-
-    setPendingOps((current) => new Map(current).set(transferId, "pause"));
-
-    try {
-      await host.sftp.transferPause({ transferId });
-    } catch (error) {
-      toast.error(toErrorMessage(error, "Failed to pause transfer"));
-    } finally {
-      setPendingOps((current) => { const next = new Map(current); next.delete(transferId); return next; });
-      void refreshTransfers();
-    }
-  }, [host]);
-
-  const resumeTransfer = useCallback(async (transferId: string) => {
-    if (!host.isAvailable()) {
-      toast.error("Resume transfer is unavailable in this build. Restart HyperShell.");
-      return;
-    }
-
-    setPendingOps((current) => new Map(current).set(transferId, "resume"));
-
-    try {
-      await host.sftp.transferResume({ transferId });
-    } catch (error) {
-      toast.error(toErrorMessage(error, "Failed to resume transfer"));
-    } finally {
-      setPendingOps((current) => { const next = new Map(current); next.delete(transferId); return next; });
-      void refreshTransfers();
-    }
-  }, [host]);
-
-  const retryTransfer = useCallback(async (transferId: string) => {
-    setPendingOps((current) => new Map(current).set(transferId, "retry"));
-
-    try {
-      await host.sftp.transferRetry({ transferId });
-      toast.success("Transfer resumed");
-    } catch (err) {
-      toast.error(toErrorMessage(err, "Resume failed"));
-    } finally {
-      setPendingOps((current) => { const next = new Map(current); next.delete(transferId); return next; });
-      void refreshTransfers();
-    }
-  }, [host]);
-
   const cancelAllTransfers = useCallback(async () => {
     if (!host.isAvailable()) {
       toast.error("Cancel transfer is unavailable in this build. Restart HyperShell.");
@@ -598,7 +378,9 @@ function TransferPopupContent() {
     const transferIds = transferStore
       .getState()
       .transfers
-      .filter((transfer) => isRunningStatus(transfer.status))
+      .filter((transfer) => currentGroupId != null
+        && (transfer.groupId ?? transfer.transferId) === currentGroupId
+        && isRunningStatus(transfer.status))
       .map((transfer) => transfer.transferId);
 
     if (transferIds.length === 0) {
@@ -634,33 +416,82 @@ function TransferPopupContent() {
       return next;
     });
     void refreshTransfers();
-  }, [host]);
+  }, [currentGroupId, host]);
 
-  const totalSpeed = useMemo(
-    () =>
-      runningTransfers.reduce((sum, transfer) => {
-        if (!Number.isFinite(transfer.speed) || transfer.speed <= 0) {
-          return sum;
-        }
+  const pauseOrResumeBatch = useCallback(async () => {
+    if (!host.isAvailable()) return;
+    const batch = transferStore.getState().transfers.filter((transfer) =>
+      currentGroupId != null
+      && (transfer.groupId ?? transfer.transferId) === currentGroupId
+    );
+    const resumable = batch.filter((transfer) => transfer.status === "paused"
+      && transfer.userInitiated === true
+      && !transferStore.getState().conflictIds.has(transfer.transferId));
+    const targets = resumable.length > 0
+      ? resumable
+      : batch.filter((transfer) => transfer.status === "active" || transfer.status === "queued");
+    const operation = resumable.length > 0 ? "resume" : "pause";
+    // The manager pauses/resumes the whole batch for any one transfer ID.
+    // Calling it for every row races and can turn a valid resume into an error.
+    const target = targets[0];
+    if (!target) return;
+    setPendingOps((current) => {
+      const next = new Map(current);
+      next.set(target.transferId, operation);
+      return next;
+    });
+    try {
+      if (operation === "resume") await host.sftp.transferResume({ transferId: target.transferId });
+      else await host.sftp.transferPause({ transferId: target.transferId });
+    } catch (error) {
+      toast.error(toErrorMessage(error, operation === "resume" ? "Failed to resume transfer" : "Failed to pause transfer"));
+    } finally {
+      setPendingOps((current) => {
+        const next = new Map(current);
+        next.delete(target.transferId);
+        return next;
+      });
+      void refreshTransfers();
+    }
+  }, [currentGroupId, host]);
 
-        return sum + transfer.speed;
-      }, 0),
-    [runningTransfers]
-  );
-
-  const shouldRenderPopup =
-    usePopupTransferMonitor && (runningTransfers.length > 0 || recentTransfers.length > 0);
+  const totalSpeed = runningTransfers.reduce((sum, transfer) => sum + Math.max(0, transfer.speed), 0);
+  const resumableTransfers = batchTransfers.filter((transfer) => transfer.status === "paused"
+    && transfer.userInitiated === true
+    && !conflictIds.has(transfer.transferId));
+  const batchCanPause = runningTransfers.some((transfer) => transfer.status === "active" || transfer.status === "queued");
+  const batchCanResume = resumableTransfers.length > 0;
+  const batchActionPending = [...pendingOps.values()].some((operation) => operation === "pause" || operation === "resume");
+  const firstBatchTransfer = batchTransfers[0];
+  const batchSourcePath = firstBatchTransfer
+    ? getParentPath(firstBatchTransfer.type === "upload" ? firstBatchTransfer.localPath : firstBatchTransfer.remotePath)
+    : "";
+  const batchDestinationPath = firstBatchTransfer
+    ? getParentPath(firstBatchTransfer.type === "upload" ? firstBatchTransfer.remotePath : firstBatchTransfer.localPath)
+    : "";
+  const batchRouteTitleText = firstBatchTransfer
+    ? t(firstBatchTransfer.type === "download" ? "Downloading {count} items from {source} to {destination}" : "Uploading {count} items from {source} to {destination}")
+        .replace("{count}", String(batchTransfers.length))
+        .replace("{source}", batchSourcePath)
+        .replace("{destination}", batchDestinationPath)
+    : "";
+  const batchRouteText = firstBatchTransfer
+    ? batchRouteTitleText
+        .replace(batchSourcePath, compactPath(batchSourcePath))
+        .replace(batchDestinationPath, compactPath(batchDestinationPath))
+    : "";
+  const shouldRenderPopup = currentGroupId != null && batchTransfers.length > 0;
 
   if (!shouldRenderPopup || typeof document === "undefined") {
     return null;
   }
 
-  const visibleTransfers = recentTransfers.slice(0, MAX_VISIBLE_TRANSFERS);
+  const visibleTransfers = batchTransfers;
 
   const popup = (
     <div
       ref={popupContainerRef}
-      className="pointer-events-none fixed bottom-20 right-4 z-40 flex max-w-[calc(100vw-2rem)] flex-col items-end gap-2 sm:right-6"
+      className="pointer-events-none fixed inset-0 z-40 flex items-center justify-center p-4"
       style={{ transform: `translate3d(${dragOffset.x}px, ${dragOffset.y}px, 0)` }}
     >
       <AnimatePresence initial={false}>
@@ -669,10 +500,9 @@ function TransferPopupContent() {
             key="transfer-chip"
             type="button"
             onClick={() => {
-              setLastInteractionAt(Date.now());
               setPanelOpen(true);
             }}
-            className="pointer-events-auto flex items-center gap-2.5 rounded-full border border-accent/20 bg-base-900/90 px-3 py-1.5 text-left shadow-xl backdrop-blur-xl"
+            className="pointer-events-auto fixed bottom-5 right-5 z-50 flex items-center gap-2.5 rounded-lg border border-border-bright bg-base-800 px-3 py-2 text-left shadow-xl"
             initial={{ opacity: 0, y: 18, scale: 0.94 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 12, scale: 0.96 }}
@@ -684,9 +514,9 @@ function TransferPopupContent() {
               transition={{ duration: 1.2, repeat: Number.POSITIVE_INFINITY, ease: "easeInOut" }}
             />
             <span className="text-xs font-medium text-text-primary">
-              {activeCount > 0 ? `${activeCount} active transfer${activeCount === 1 ? "" : "s"}` : "Open transfers"}
+              {t("{finished}/{total} completed").replace("{finished}", String(finishedCount)).replace("{total}", String(batchTransfers.length))}
             </span>
-            <span className="text-[10px] text-text-secondary">{formatRate(totalSpeed)}</span>
+            <span className="text-xs text-text-secondary">{formatRate(totalSpeed, t)}</span>
           </motion.button>
         ) : null}
       </AnimatePresence>
@@ -695,84 +525,110 @@ function TransferPopupContent() {
         {panelOpen ? (
           <motion.section
             key="transfer-popup"
-            className="pointer-events-auto w-[min(380px,calc(100vw-2rem))] overflow-hidden rounded-2xl border border-accent/12 bg-base-900/97 text-text-primary shadow-2xl backdrop-blur-2xl"
-            onPointerDown={markInteraction}
-            onPointerEnter={markInteraction}
+            className="pointer-events-auto w-[min(460px,calc(100vw-2rem))] overflow-hidden rounded-lg border border-border-bright bg-base-900 text-text-primary shadow-2xl"
             initial={{ opacity: 0, y: 22, scale: 0.96 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 16, scale: 0.98 }}
             transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
           >
             <div
-              className="relative overflow-hidden border-b border-accent/8 px-3 py-2.5 cursor-move"
+              className="relative overflow-hidden border-b border-border-bright bg-base-800 px-3 py-2 cursor-move"
               onPointerDown={startPopupDrag}
             >
-              <div
-                className="pointer-events-none absolute inset-0 opacity-50"
-                style={{
-                  background:
-                    "radial-gradient(circle at top left, var(--color-accent-dim), transparent 50%), radial-gradient(circle at top right, var(--color-accent-glow), transparent 40%)"
-                }}
-              />
-
-              <div className="relative flex items-center justify-between gap-2 select-none">
+              <div className="flex items-center justify-between gap-3 select-none">
                 <div className="min-w-0">
-                  <div className="flex items-center gap-1.5">
-                    <motion.span
-                      className="h-2 w-2 rounded-full bg-accent shadow-[0_0_14px_var(--color-accent-dim)]"
-                      animate={{ scale: [1, 1.2, 1], opacity: [0.6, 1, 0.6] }}
-                      transition={{ duration: 1.6, repeat: Number.POSITIVE_INFINITY, ease: "easeInOut" }}
-                    />
-                    <h3 className="text-xs font-semibold tracking-tight">{t("SFTP Transfers")}</h3>
-                  </div>
-                  <p className="mt-0.5 text-[10px] text-text-secondary">
-                    {runningTransfers.length > 0
-                      ? `${activeCount} active, ${queuedTransfers.length} queued${pausedTransfers.length > 0 ? `, ${pausedTransfers.length} paused` : ""}, ${formatRate(totalSpeed)} combined`
-                      : "Recent transfer activity"}
+                  <h3 className="truncate text-xs font-semibold">
+                    {t("Completed {percent}%").replace("{percent}", String(Math.round(batchProgress)))}
+                  </h3>
+                  <p className="mt-1 truncate text-[11px] text-text-secondary">
+                    <span title={batchRouteTitleText}>{batchRouteText}</span>
+                    {" · "}
+                    {t("{finished}/{total} completed")
+                      .replace("{finished}", String(finishedCount))
+                      .replace("{total}", String(batchTransfers.length))}
+                    {totalSpeed > 0 ? ` · ${formatRate(totalSpeed, t)}` : ""}
                   </p>
                 </div>
 
-                <div className="flex items-center gap-1.5">
+                <div className="flex shrink-0 items-center gap-1">
+                  {batchCanPause || batchCanResume ? (
+                    <button
+                      type="button"
+                      disabled={batchActionPending}
+                      aria-label={batchCanResume ? t("Resume batch") : t("Pause batch")}
+                      title={batchCanResume ? t("Resume batch") : t("Pause batch")}
+                      onClick={() => void pauseOrResumeBatch()}
+                      className="flex size-8 items-center justify-center rounded-md border border-border-bright bg-base-800 text-text-secondary transition-colors hover:border-accent/50 hover:bg-base-700 hover:text-text-primary disabled:cursor-wait disabled:opacity-50"
+                    >
+                      {batchCanResume ? (
+                        <svg aria-hidden="true" viewBox="0 0 16 16" className="size-4 fill-current">
+                          <path d="M4.5 2.8a.7.7 0 0 1 1.06-.6l7.05 4.8a1.2 1.2 0 0 1 0 2l-7.05 4.8a.7.7 0 0 1-1.06-.6V2.8Z" />
+                        </svg>
+                      ) : (
+                        <svg aria-hidden="true" viewBox="0 0 16 16" className="size-4 fill-current">
+                          <path d="M4 3.25A1.25 1.25 0 0 1 5.25 2h.5A1.25 1.25 0 0 1 7 3.25v9.5A1.25 1.25 0 0 1 5.75 14h-.5A1.25 1.25 0 0 1 4 12.75v-9.5Zm5 0A1.25 1.25 0 0 1 10.25 2h.5A1.25 1.25 0 0 1 12 3.25v9.5A1.25 1.25 0 0 1 10.75 14h-.5A1.25 1.25 0 0 1 9 12.75v-9.5Z" />
+                        </svg>
+                      )}
+                    </button>
+                  ) : null}
                   {runningTransfers.length > 0 ? (
                     <button
                       type="button"
+                      aria-label={t("Cancel batch")}
+                      title={t("Cancel batch")}
                       onClick={() => {
                         void cancelAllTransfers();
                       }}
-                      className="rounded border border-white/8 bg-white/4 px-2 py-0.5 text-[10px] text-text-secondary transition-colors hover:border-red-400/25 hover:text-red-300"
+                      className="flex size-7 items-center justify-center rounded border border-border-bright text-sm text-text-secondary hover:border-danger hover:text-danger"
                     >
-                      Cancel all
+                      ×
                     </button>
                   ) : null}
                   <button
                     type="button"
+                    aria-label={t("Minimize to transfer chip")}
+                    title={t("Minimize to transfer chip")}
                     onClick={() => setPanelOpen(false)}
-                    className="rounded border border-accent/12 bg-sky-500/6 px-2 py-0.5 text-[10px] text-sky-200/60 transition-colors hover:border-accent/25 hover:text-sky-100"
+                    className="flex size-7 items-center justify-center rounded border border-border-bright text-xs text-text-secondary hover:bg-base-700"
                   >
-                    Minimize
+                    −
                   </button>
                 </div>
               </div>
             </div>
 
-            <div className="max-h-[320px] space-y-1.5 overflow-y-auto p-2.5">
+            <div className="px-3 py-2.5">
+              <div className="mb-1 flex items-center justify-between text-xs text-text-primary">
+                <span>{t("Completed {percent}%").replace("{percent}", String(Math.round(batchProgress)))}</span>
+                <span className="text-text-secondary">
+                  {t("{finished} of {total} items").replace("{finished}", String(finishedCount)).replace("{total}", String(batchTransfers.length))}
+                </span>
+              </div>
+              <div className="h-2 overflow-hidden rounded-sm bg-base-700">
+                <motion.div className="h-full bg-sky-500" initial={false} animate={{ width: `${batchProgress}%` }} />
+              </div>
+              <button
+                type="button"
+                aria-expanded={detailsExpanded}
+                onClick={() => setDetailsExpanded((expanded) => !expanded)}
+                className="mt-2 flex items-center gap-1.5 text-xs text-text-secondary hover:text-text-primary"
+              >
+                <span aria-hidden="true">{detailsExpanded ? "⌄" : "›"}</span>
+                {t("Details")}
+                {batchConflictCount > 0 ? <span className="text-warning">({batchConflictCount} {t("conflicts")})</span> : null}
+              </button>
+            </div>
+            {detailsExpanded ? (
+              <div className="max-h-[320px] space-y-1.5 overflow-y-auto border-t border-border-bright p-2.5">
               {visibleTransfers.map((transfer) => (
                 <TransferRow
                   key={transfer.transferId}
                   transfer={transfer}
-                  cancelling={pendingOps.get(transfer.transferId) === "cancel"}
-                  pausing={pendingOps.get(transfer.transferId) === "pause"}
-                  resuming={pendingOps.get(transfer.transferId) === "resume"}
-                  retrying={pendingOps.get(transfer.transferId) === "retry"}
                   hasConflict={conflictIds.has(transfer.transferId)}
-                  onCancel={cancelTransfer}
-                  onPause={pauseTransfer}
-                  onResume={resumeTransfer}
-                  onRetry={retryTransfer}
-                  onResolveConflict={(id, resolution, applyToAll) => resolveTransferConflict(host, id, resolution, applyToAll)}
                 />
               ))}
-            </div>
+              </div>
+            ) : null}
           </motion.section>
         ) : null}
       </AnimatePresence>

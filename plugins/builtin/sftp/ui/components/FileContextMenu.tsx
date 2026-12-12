@@ -130,7 +130,7 @@ export function FileContextMenu({
             }}
             className="flex w-full min-h-8 items-center gap-2 px-2.5 py-1.5 text-left text-xs text-text-primary transition-colors hover:bg-base-700/80 disabled:cursor-not-allowed disabled:opacity-40"
           >
-            <span className="flex h-4 w-4 shrink-0 items-center justify-center text-text-secondary">{item.icon}</span>
+            <span className="flex h-4 w-6 shrink-0 items-center justify-center border-r border-border/70 pr-2 text-text-secondary">{item.icon}</span>
             <span className="min-w-0 flex-1 truncate">{item.label}</span>
             {item.shortcut && <kbd className="ml-auto min-w-16 shrink-0 text-right font-mono text-[10px] text-text-muted">{item.shortcut.toUpperCase()}</kbd>}
           </button>

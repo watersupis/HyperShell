@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type ComponentType, type DragEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ComponentType, type DragEvent, type ReactNode } from "react";
 import { useStore } from "zustand";
 import type { PluginSessionOpenPromptProps } from "@hypershell/plugin-api";
 
@@ -74,15 +74,25 @@ export function TerminalPane({
   );
   const chooseResume = useCallback(() => setResumeChoice("resume"), []);
   const chooseFresh = useCallback(() => setResumeChoice("fresh"), []);
+  const resolvedSessionOpenData =
+    !SessionOpenPrompt || resumeChoice === "resume" ? sessionOpenData : undefined;
+  const sessionOpenDataKey = resolvedSessionOpenData
+    ? JSON.stringify(resolvedSessionOpenData)
+    : null;
+  const stableSessionOpenData = useMemo(
+    () => (sessionOpenDataKey ? (JSON.parse(sessionOpenDataKey) as Record<string, unknown>) : undefined),
+    [sessionOpenDataKey]
+  );
   const session = useTerminalSession({
     transport,
     profileId,
     sessionId,
     // Hold the launch until the user has answered the resume prompt.
     autoConnect: resumeChoice === "pending" ? false : autoConnect,
+    isVisible,
     telnetOptions,
     tmuxAttachTarget,
-    sessionOpenData: resumeChoice === "resume" ? sessionOpenData : undefined,
+    sessionOpenData: stableSessionOpenData,
     fontSize,
     onFontSizeChange,
     onSessionOpened,

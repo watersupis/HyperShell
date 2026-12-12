@@ -46,7 +46,10 @@ function renderFileList(
   onSelect = vi.fn(),
   sftpSessionId?: string,
   singleSelection = false,
-  entryCount = 3
+  entryCount = 3,
+  onExternalDrop = vi.fn(),
+  selectedPaths?: string[],
+  showType = false
 ) {
   const baseEntries = [
     { name: "one.txt", path: "/files/one.txt", size: 1, modifiedAt: "2026-10-01T00:00:00.000Z", isDirectory: false },
@@ -69,7 +72,7 @@ function renderFileList(
     <FileList
       entries={entries}
       currentPath="/files"
-      selection={new Set(singleSelection ? [entries[0].path] : entries.slice(0, 2).map((entry) => entry.path))}
+      selection={new Set(selectedPaths ?? (singleSelection ? [entries[0].path] : entries.slice(0, 2).map((entry) => entry.path)))}
       sortBy={{ column: "name", direction: "asc" }}
       isLoading={false}
       error={null}
@@ -78,17 +81,34 @@ function renderFileList(
       onSort={() => {}}
       onInternalDrop={onInternalDrop}
       onInternalMove={onInternalMove}
-      onExternalDrop={() => {}}
+      onExternalDrop={onExternalDrop}
       onContextMenu={() => {}}
       paneType={paneType}
       cursorIndex={0}
       sftpSessionId={sftpSessionId}
+      showType={showType}
     />
   );
   return { ...view, onInternalDrop, onInternalMove, onSelect };
 }
 
 describe("FileList drag and drop", () => {
+  it("shows categorized remote entry types only when the type column is enabled", () => {
+    const view = renderFileList("remote", undefined, undefined, undefined, undefined, false, 3, undefined, undefined, true);
+    expect(screen.getByText("Type")).toBeTruthy();
+    expect(screen.getAllByText("text file").length).toBeGreaterThan(0);
+    expect(screen.getByText("directory")).toBeTruthy();
+    view.unmount();
+
+    renderWithSftpHost(<FileList
+      entries={[{ name: "tool.bin", path: "/files/tool.bin", size: 4, modifiedAt: "", isDirectory: false, permissions: 0o755 }]}
+      selection={new Set()} sortBy={{ column: "name", direction: "asc" }} isLoading={false} error={null}
+      onNavigate={() => {}} onSelect={() => {}} onSort={() => {}} onInternalDrop={() => {}} onInternalMove={() => {}}
+      onExternalDrop={() => {}} onContextMenu={() => {}} paneType="remote" currentPath="/files" cursorIndex={0} showType
+    />);
+    expect(screen.getByText("executable")).toBeTruthy();
+  });
+
   it("renders only visible rows for large directories", () => {
     const { container } = renderFileList("local", undefined, undefined, undefined, undefined, false, 1000);
     const renderedRows = container.querySelectorAll("tbody tr[data-index]");
@@ -184,6 +204,54 @@ describe("FileList drag and drop", () => {
     fireEvent.drop(screen.getByRole("table").parentElement!, { dataTransfer });
 
     expect(onInternalDrop).toHaveBeenCalledWith(["/files/one.txt", "/files/two.txt"]);
+  });
+
+  it("starts dragging an unselected row and uploads to the current remote folder when dropped on a file", () => {
+    const source = renderFileList("local", undefined, undefined, undefined, undefined, false, 3, undefined, []);
+    const dataTransfer = createDataTransfer();
+    const sourceRow = within(source.container).getByText("one.txt").closest("tr")!;
+    expect(sourceRow.draggable).toBe(true);
+    fireEvent.dragStart(sourceRow, { dataTransfer });
+
+    const target = renderFileList("remote");
+    const targetFile = within(target.container).getByText("two.txt").closest("tr")!;
+    fireDragOver(targetFile, dataTransfer, 200, 120);
+    expect(target.container.querySelector(".fixed")?.textContent).toContain("Upload to remote folder /files");
+    fireEvent.drop(targetFile, { dataTransfer });
+    fireEvent.dragEnd(sourceRow, { dataTransfer });
+
+    expect(target.onInternalDrop).toHaveBeenCalledWith(["/files/one.txt"], "/files");
+  });
+
+  it("uploads files dropped from the operating system onto the remote pane", () => {
+    const onExternalDrop = vi.fn();
+    sftpTestHost.files.getPathForFile = (file) => `C:\\drop\\${file.name}`;
+    renderFileList("remote", undefined, undefined, undefined, undefined, false, 3, onExternalDrop);
+    const dataTransfer = {
+      ...createDataTransfer(),
+      files: [new File(["payload"], "upload.txt")]
+    } as unknown as DataTransfer;
+
+    fireEvent.drop(screen.getByRole("table").parentElement!, { dataTransfer });
+
+    expect(onExternalDrop).toHaveBeenCalledWith(["C:\\drop\\upload.txt"], "/files");
+  });
+
+  it("uploads external files dropped directly on a remote file row to that row's folder", () => {
+    const onExternalDrop = vi.fn();
+    sftpTestHost.files.getPathForFile = (file) => `C:\\drop\\${file.name}`;
+    renderFileList("remote", undefined, undefined, undefined, undefined, false, 3, onExternalDrop);
+    const dataTransfer = {
+      ...createDataTransfer(),
+      types: ["Files"],
+      files: [new File(["payload"], "upload.txt")]
+    } as unknown as DataTransfer;
+    const targetFile = screen.getByText("two.txt").closest("tr")!;
+
+    fireDragOver(targetFile, dataTransfer, 200, 120);
+    fireEvent.drop(targetFile, { dataTransfer });
+
+    expect(onExternalDrop).toHaveBeenCalledWith(["C:\\drop\\upload.txt"], "/files");
   });
 
   it("starts drag selection from blank space at either end of the list", () => {

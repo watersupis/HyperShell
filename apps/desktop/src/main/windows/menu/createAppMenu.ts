@@ -6,8 +6,9 @@ import { app, Menu } from "electron";
  * and Window menu (Minimize, Zoom, Close).
  * The menu is hidden on Windows (custom titlebar) but accelerators still work.
  */
-export function createAppMenu(): void {
+export function createAppMenu(locale: "en" | "zh-CN" = "en"): void {
   const isMac = process.platform === "darwin";
+  const label = (en: string, zh: string) => locale === "zh-CN" ? zh : en;
 
   const template: Electron.MenuItemConstructorOptions[] = [
     ...(isMac
@@ -27,43 +28,43 @@ export function createAppMenu(): void {
         ]
       : []),
     {
-      label: "Edit",
+      label: label("Edit", "编辑"),
       submenu: [
-        { role: "undo" },
-        { role: "redo" },
+        { label: label("Undo", "撤销"), role: "undo" },
+        { label: label("Redo", "重做"), role: "redo" },
         { type: "separator" },
-        { role: "cut" },
-        { role: "copy" },
-        { role: "paste" },
-        { role: "selectAll" },
+        { label: label("Cut", "剪切"), role: "cut" },
+        { label: label("Copy", "复制"), role: "copy" },
+        { label: label("Paste", "粘贴"), role: "paste" },
+        { label: label("Select All", "全选"), role: "selectAll" },
       ],
     },
     {
-      label: "View",
+      label: label("View", "视图"),
       submenu: [
         {
-          label: "Zoom In",
+          label: label("Zoom In", "放大"),
           accelerator: "CmdOrCtrl+Shift+=",
           role: "zoomIn",
         },
         {
-          label: "Zoom Out",
+          label: label("Zoom Out", "缩小"),
           accelerator: "CmdOrCtrl+Shift+-",
           role: "zoomOut",
         },
         {
-          label: "Reset Zoom",
+          label: label("Reset Zoom", "重置缩放"),
           accelerator: "CmdOrCtrl+Shift+0",
           role: "resetZoom",
         },
         { type: "separator" },
         {
-          label: "Toggle Developer Tools",
+          label: label("Toggle Developer Tools", "切换开发者工具"),
           accelerator: "F12",
           role: "toggleDevTools",
         },
         {
-          label: "Reload",
+          label: label("Reload", "重新加载"),
           accelerator: "CmdOrCtrl+Shift+R",
           role: "reload",
         },
@@ -72,7 +73,7 @@ export function createAppMenu(): void {
     ...(isMac
       ? [
           {
-            label: "Window",
+            label: label("Window", "窗口"),
             submenu: [
               { role: "minimize" as const },
               { role: "zoom" as const },

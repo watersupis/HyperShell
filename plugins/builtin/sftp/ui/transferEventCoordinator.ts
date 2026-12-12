@@ -117,6 +117,7 @@ function handleSftpEvent(event: SftpEvent): void {
   if (event.kind === "transfer-conflict") {
     const state = transferStore.getState();
     state.setConflict(event.transferId);
+    state.updateTransfer(event.transferId, { status: "paused", userInitiated: false });
     state.setPanelOpen(true);
     // A filter left on "completed"/"failed"/"interrupted" would hide the
     // conflicted row entirely — with maxConcurrent: 1 that leaves the whole

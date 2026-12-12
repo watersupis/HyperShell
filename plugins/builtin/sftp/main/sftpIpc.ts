@@ -18,6 +18,7 @@ import {
   sftpChmodRequestSchema,
   sftpDeleteRequestSchema,
   sftpDeleteWithBackupRequestSchema,
+  sftpDeleteWithBackupCancelRequestSchema,
   sftpRestoreDeleteBackupRequestSchema,
   sftpOperationLogsListRequestSchema,
   sftpOperationLogAppendRequestSchema,
@@ -28,6 +29,7 @@ import {
   sftpReadFileRequestSchema,
   sftpRenameRequestSchema,
   sftpCopyRequestSchema,
+  sftpExtractArchiveRequestSchema,
   sftpStatRequestSchema,
   sftpTransferCancelRequestSchema,
   sftpTransferPauseRequestSchema,
@@ -73,7 +75,6 @@ export function resolveSafeDragOutPath(tempDir: string, fileName: string): strin
 
   const baseName = path.basename(trimmed);
   const hasPathSeparators = trimmed.includes(path.posix.sep) || trimmed.includes(path.win32.sep);
-  // eslint-disable-next-line no-control-regex -- rejecting control characters is the purpose of this check
   const hasControlChars = /[\0-\x1f]/.test(trimmed);
   if (hasPathSeparators || hasControlChars || baseName !== trimmed || baseName === "." || baseName === "..") {
     throw new Error("Invalid drag-out filename");
@@ -86,6 +87,42 @@ export function resolveSafeDragOutPath(tempDir: string, fileName: string): strin
   }
 
   return resolvedTarget;
+}
+
+function shellQuote(value: string): string {
+  return `'${value.replace(/'/g, `'\\''`)}'`;
+}
+
+export function buildExtractCommand(archivePath: string, destinationPath?: string): string {
+  const archive = path.posix.normalize(archivePath);
+  const lower = archive.toLowerCase();
+  const destination = path.posix.normalize(destinationPath || path.posix.dirname(archive));
+  const qArchive = shellQuote(archive);
+  const qDestination = shellQuote(destination);
+  if (/\.(tar\.gz|tgz|tar\.bz2|tbz2|tar\.xz|txz|tar\.zst|tzst|tar\.lzma|tlz|tar)$/.test(lower)) {
+    return `mkdir -p -- ${qDestination} && tar --skip-old-files -xf ${qArchive} -C ${qDestination}`;
+  }
+  if (/\.tar\.(lz4|br)$/.test(lower)) {
+    const decompressor = lower.endsWith(".lz4") ? "lz4 -dc" : "brotli -dc";
+    return `mkdir -p -- ${qDestination} && ${decompressor} -- ${qArchive} | tar --skip-old-files -xf - -C ${qDestination}`;
+  }
+  if (/\.zip$/.test(lower)) {
+    return `mkdir -p -- ${qDestination} && unzip -n ${qArchive} -d ${qDestination}`;
+  }
+  const compressedSuffix = [".gz", ".bz2", ".xz", ".zst", ".lzma", ".lz", ".lz4", ".br"].find((suffix) => lower.endsWith(suffix));
+  if (compressedSuffix) {
+    const outputName = path.posix.basename(archive).slice(0, -compressedSuffix.length);
+    if (!outputName) throw new Error("Invalid compressed filename");
+    const output = path.posix.join(destination, outputName);
+    const command = compressedSuffix === ".gz" ? "gzip -dc"
+      : compressedSuffix === ".bz2" ? "bzip2 -dc"
+        : compressedSuffix === ".xz" || compressedSuffix === ".lzma" ? "xz -dc"
+          : compressedSuffix === ".lz" ? "lzip -dc"
+            : compressedSuffix === ".lz4" ? "lz4 -dc"
+              : compressedSuffix === ".br" ? "brotli -dc" : "zstd -dc";
+    return `mkdir -p -- ${qDestination} && test ! -e ${shellQuote(output)} && ${command} -- ${qArchive} > ${shellQuote(output)}`;
+  }
+  throw new Error("Unsupported archive format. Supported: tar, tar.gz, tar.bz2, tar.xz, tar.zst, tar.lzma, tar.lz, tar.lz4, tar.br, zip, gz, bz2, xz, zst, lzma, lz, lz4, br");
 }
 
 /**
@@ -181,6 +218,18 @@ export interface RegisterSftpIpcOptions {
   emitSyncEvent?: (event: SftpSyncEvent) => void;
   emitKeyboardInteractive?: (request: KeyboardInteractiveRequest) => void;
   connectionPool?: Ssh2ConnectionPool;
+}
+
+function resolveDeleteBackupRoot(db: SqliteDatabase, userDataDirectory: string): string {
+  const fallback = path.join(userDataDirectory, "sftp-delete-backups");
+  try {
+    const row = db.prepare("SELECT value FROM app_settings WHERE key = ?").get("app.settings") as { value?: string } | undefined;
+    const settings = row?.value ? JSON.parse(row.value) as { pluginSettings?: Record<string, Record<string, unknown>> } : undefined;
+    const configured = settings?.pluginSettings?.sftp?.deleteBackupDirectory;
+    return typeof configured === "string" && configured.trim() ? path.resolve(configured.trim()) : fallback;
+  } catch {
+    return fallback;
+  }
 }
 
 // Singletons created inside registerSftpIpc to avoid import-time side effects.
@@ -331,10 +380,19 @@ function isPermissionDeniedError(error: unknown): boolean {
 async function stageRemoteFile(
   transport: Pick<SftpTransportHandle, "createReadStream">,
   remotePath: string,
-  localPath: string
+  localPath: string,
+  signal?: AbortSignal
 ): Promise<void> {
+  throwIfOperationAborted(signal);
   await fs.promises.mkdir(path.dirname(localPath), { recursive: true });
-  await pipeline(transport.createReadStream(remotePath), fs.createWriteStream(localPath));
+  await pipeline(transport.createReadStream(remotePath), fs.createWriteStream(localPath), { signal });
+}
+
+function throwIfOperationAborted(signal?: AbortSignal): void {
+  if (!signal?.aborted) return;
+  const error = new Error("Operation cancelled by user");
+  error.name = "AbortError";
+  throw error;
 }
 
 async function stageRemoteDirectory(
@@ -345,8 +403,10 @@ async function stageRemoteDirectory(
     skipPermissionDenied?: boolean;
     isRoot?: boolean;
     skippedEntries?: SftpDragOutSkippedEntry[];
+    signal?: AbortSignal;
   } = {}
 ): Promise<SftpDragOutSkippedEntry[]> {
+  throwIfOperationAborted(options.signal);
   const skippedEntries = options.skippedEntries ?? [];
   await fs.promises.mkdir(localPath, { recursive: true });
   let entries: Awaited<ReturnType<Pick<SftpTransportHandle, "list">["list"]>>;
@@ -361,18 +421,20 @@ async function stageRemoteDirectory(
   }
 
   for (const entry of entries) {
+    throwIfOperationAborted(options.signal);
     const childLocalPath = resolveSafeDragOutPath(localPath, entry.name);
     if (entry.isDirectory) {
       await stageRemoteDirectory(transport, entry.path, childLocalPath, {
         skipPermissionDenied: options.skipPermissionDenied,
         isRoot: false,
         skippedEntries,
+        signal: options.signal,
       });
       continue;
     }
 
     try {
-      await stageRemoteFile(transport, entry.path, childLocalPath);
+      await stageRemoteFile(transport, entry.path, childLocalPath, options.signal);
     } catch (error) {
       if (options.skipPermissionDenied && isPermissionDeniedError(error)) {
         skippedEntries.push({ path: entry.path, reason: toErrorMessage(error) });
@@ -425,18 +487,21 @@ async function writeSkippedEntriesManifest(
 async function addDirectoryToZip(
   zipFile: ZipFile,
   localDir: string,
-  metadataDir: string
+  metadataDir: string,
+  signal?: AbortSignal
 ): Promise<void> {
+  throwIfOperationAborted(signal);
   const stats = await fs.promises.stat(localDir);
   zipFile.addEmptyDirectory(`${metadataDir}/`, { mtime: stats.mtime });
 
   const entries = await fs.promises.readdir(localDir, { withFileTypes: true });
   for (const entry of entries) {
+    throwIfOperationAborted(signal);
     const localPath = path.join(localDir, entry.name);
     const metadataPath = path.posix.join(metadataDir, entry.name);
 
     if (entry.isDirectory()) {
-      await addDirectoryToZip(zipFile, localPath, metadataPath);
+      await addDirectoryToZip(zipFile, localPath, metadataPath, signal);
       continue;
     }
 
@@ -447,18 +512,29 @@ async function addDirectoryToZip(
 export async function createZipFromDirectory(
   sourceDir: string,
   zipPath: string,
-  rootName: string
+  rootName: string,
+  signal?: AbortSignal
 ): Promise<void> {
+  throwIfOperationAborted(signal);
   await fs.promises.rm(zipPath, { recursive: true, force: true });
   await fs.promises.mkdir(path.dirname(zipPath), { recursive: true });
 
   const zipFile = new ZipFile();
   const output = fs.createWriteStream(zipPath);
-  const writeComplete = pipeline(zipFile.outputStream, output);
+  const writeComplete = pipeline(zipFile.outputStream, output, { signal });
 
-  await addDirectoryToZip(zipFile, sourceDir, rootName);
-  zipFile.end();
-  await writeComplete;
+  try {
+    await addDirectoryToZip(zipFile, sourceDir, rootName, signal);
+    throwIfOperationAborted(signal);
+    zipFile.end();
+    await writeComplete;
+  } catch (error) {
+    zipFile.end();
+    output.destroy();
+    await writeComplete.catch(() => {});
+    await fs.promises.rm(zipPath, { force: true });
+    throw error;
+  }
 }
 
 const DELETE_BACKUP_RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
@@ -568,7 +644,8 @@ export function registerSftpIpc(
   options: RegisterSftpIpcOptions
 ): () => void {
   const sftpSessionManager = createSftpSessionManager();
-  const transferManager = createTransferManager({ autoStart: true, maxConcurrent: 1 });
+  const transferManager = createTransferManager({ autoStart: true, maxConcurrent: 3 });
+  const deleteBackupOperations = new Map<string, AbortController>();
   const manifest = createTransferManifest(options.getUserDataDirectory());
   manifest.prune(7 * 24 * 60 * 60 * 1000); // 7 days
 
@@ -577,9 +654,13 @@ export function registerSftpIpc(
   const bookmarksRepo = createSftpBookmarksRepository(db);
   const fingerprintRepo = createHostFingerprintRepositoryFromDatabase(db);
   const operationLogsRepo = createSftpOperationLogsRepository(db);
-  const deleteBackupRoot = path.join(options.getUserDataDirectory(), "sftp-delete-backups");
-  void pruneSftpDeleteBackups(deleteBackupRoot);
-  const backupPruneTimer = setInterval(() => void pruneSftpDeleteBackups(deleteBackupRoot), 60 * 60 * 1000);
+  const defaultDeleteBackupRoot = path.join(options.getUserDataDirectory(), "sftp-delete-backups");
+  const getDeleteBackupRoot = () => resolveDeleteBackupRoot(db, options.getUserDataDirectory());
+  void pruneSftpDeleteBackups(getDeleteBackupRoot());
+  const backupPruneTimer = setInterval(() => {
+    void pruneSftpDeleteBackups(getDeleteBackupRoot());
+    if (getDeleteBackupRoot() !== defaultDeleteBackupRoot) void pruneSftpDeleteBackups(defaultDeleteBackupRoot);
+  }, 60 * 60 * 1000);
   backupPruneTimer.unref();
 
   // Drag-out cache: pre-downloaded files keyed by "sessionId:remotePath"
@@ -711,7 +792,16 @@ export function registerSftpIpc(
 
   const handleStat = async (_event: IpcMainInvokeEvent, rawRequest: unknown) => {
     const request = sftpStatRequestSchema.parse(rawRequest);
-    return sftpSessionManager.getTransport(request.sftpSessionId).stat(request.path);
+    try {
+      return await sftpSessionManager.getTransport(request.sftpSessionId).stat(request.path);
+    } catch (error) {
+      // Missing remote paths are normal during existence/conflict checks. Return a
+      // value instead of rejecting the IPC invocation (Electron logs every rejection).
+      if (error && typeof error === "object" && (error as { code?: unknown }).code === 2) {
+        return null;
+      }
+      throw error;
+    }
   };
 
   const handleChmod = async (_event: IpcMainInvokeEvent, rawRequest: unknown) => {
@@ -737,12 +827,27 @@ export function registerSftpIpc(
     const targetEntries = await transport.list(request.targetDirectory);
     const existingNames = new Set(targetEntries.map((entry) => entry.name));
 
-    for (const sourcePath of request.paths) {
-      const name = path.posix.basename(sourcePath.replace(/\\\\/g, "/"));
+    if (request.targetNames && request.targetNames.length !== request.paths.length) {
+      throw new Error("targetNames must match paths");
+    }
+    for (const [index, sourcePath] of request.paths.entries()) {
+      const name = request.targetNames?.[index] ?? path.posix.basename(sourcePath.replace(/\\\\/g, "/"));
+      if (!name || name === "." || name === ".." || name.includes("/") || name.includes("\\")) {
+        throw new Error("Invalid copy target name");
+      }
       if (existingNames.has(name)) throw new Error(`A file or folder named ${name} already exists in the destination`);
       await copyRemotePath(transport, sourcePath, path.posix.join(request.targetDirectory, name));
       existingNames.add(name);
     }
+  };
+
+  const handleExtractArchive = async (_event: IpcMainInvokeEvent, rawRequest: unknown) => {
+    const request = sftpExtractArchiveRequestSchema.parse(rawRequest);
+    const session = sftpSessionManager.getSession(request.sftpSessionId);
+    if (!session) throw new Error("SFTP session is unavailable");
+    const archive = await session.transport.stat(request.archivePath);
+    if (archive.isDirectory) throw new Error("Select an archive file, not a directory");
+    await session.transport.exec(buildExtractCommand(request.archivePath, request.destinationPath));
   };
 
   const handleDelete = async (_event: IpcMainInvokeEvent, rawRequest: unknown) => {
@@ -752,6 +857,12 @@ export function registerSftpIpc(
 
   const handleDeleteWithBackup = async (_event: IpcMainInvokeEvent, rawRequest: unknown) => {
     const request = sftpDeleteWithBackupRequestSchema.parse(rawRequest);
+    const operationId = request.operationId ?? randomUUID();
+    if (deleteBackupOperations.has(operationId)) throw new Error("Delete operation is already running");
+    const controller = new AbortController();
+    deleteBackupOperations.set(operationId, controller);
+    const signal = controller.signal;
+    try {
     const normalizedPaths = request.paths.map((remotePath) => path.posix.normalize(remotePath));
     if (normalizedPaths.some((remotePath) => remotePath === "/" || remotePath === ".")) {
       throw new Error("Refusing to delete the remote root directory");
@@ -763,7 +874,7 @@ export function registerSftpIpc(
     if (!session) throw new Error("SFTP session is unavailable");
 
     const backupId = randomUUID();
-    const backupDir = path.join(deleteBackupRoot, backupId);
+    const backupDir = path.join(getDeleteBackupRoot(), backupId);
     const contentsDir = path.join(backupDir, "contents");
     const createdAt = Date.now();
     const expiresAt = createdAt + DELETE_BACKUP_RETENTION_MS;
@@ -772,19 +883,22 @@ export function registerSftpIpc(
     try {
       await fs.promises.mkdir(contentsDir, { recursive: true });
       for (const [index, remotePath] of request.paths.entries()) {
+        throwIfOperationAborted(signal);
         const stat = await session.transport.stat(remotePath);
         const fileName = path.posix.basename(remotePath.replace(/\\/g, "/"));
         const localName = `${String(index + 1).padStart(4, "0")}-${fileName || "item"}`;
         const localPath = resolveSafeDragOutPath(contentsDir, localName);
         if (stat.isDirectory) {
-          await stageRemoteDirectory(session.transport, remotePath, localPath);
+          await stageRemoteDirectory(session.transport, remotePath, localPath, { signal });
         } else {
-          await stageRemoteFile(session.transport, remotePath, localPath);
+          await stageRemoteFile(session.transport, remotePath, localPath, signal);
         }
         items.push({ remotePath, localName, isDirectory: Boolean(stat.isDirectory) });
       }
 
-      await createZipFromDirectory(contentsDir, path.join(backupDir, "backup.zip"), "deleted-items");
+      throwIfOperationAborted(signal);
+      await createZipFromDirectory(contentsDir, path.join(backupDir, "backup.zip"), "deleted-items", signal);
+      throwIfOperationAborted(signal);
       await fs.promises.writeFile(path.join(backupDir, "backup.json"), JSON.stringify({
         backupId,
         hostId: session.hostId,
@@ -794,12 +908,16 @@ export function registerSftpIpc(
       }), "utf8");
     } catch (error) {
       await fs.promises.rm(backupDir, { recursive: true, force: true });
+      if (signal.aborted) {
+        return { backupId, archivePath: path.join(backupDir, "backup.zip"), expiresAt, deletedPaths: [], failedPaths: [], cancelled: true };
+      }
       throw error;
     }
 
     const deletedPaths: string[] = [];
     const failedPaths: string[] = [];
     for (const remotePath of request.paths) {
+      if (signal.aborted) break;
       try {
         await session.transport.remove(remotePath, true);
         deletedPaths.push(remotePath);
@@ -813,8 +931,17 @@ export function registerSftpIpc(
       archivePath: path.join(backupDir, "backup.zip"),
       expiresAt,
       deletedPaths,
-      failedPaths
+      failedPaths,
+      cancelled: signal.aborted
     };
+    } finally {
+      deleteBackupOperations.delete(operationId);
+    }
+  };
+
+  const handleDeleteWithBackupCancel = async (_event: IpcMainInvokeEvent, rawRequest: unknown) => {
+    const request = sftpDeleteWithBackupCancelRequestSchema.parse(rawRequest);
+    deleteBackupOperations.get(request.operationId)?.abort();
   };
 
   const handleRestoreDeleteBackup = async (_event: IpcMainInvokeEvent, rawRequest: unknown) => {
@@ -823,7 +950,17 @@ export function registerSftpIpc(
     if (!session) throw new Error("SFTP session is unavailable");
     if (!/^[a-f0-9-]{36}$/i.test(request.backupId)) throw new Error("Invalid backup identifier");
 
-    const backupDir = path.join(deleteBackupRoot, request.backupId);
+    const candidateRoots = [...new Set([getDeleteBackupRoot(), defaultDeleteBackupRoot])];
+    let backupDir: string | null = null;
+    for (const root of candidateRoots) {
+      const candidate = path.join(root, request.backupId);
+      try {
+        await fs.promises.access(path.join(candidate, "backup.json"));
+        backupDir = candidate;
+        break;
+      } catch { /* A backup may remain in the default folder after the setting changes. */ }
+    }
+    if (!backupDir) throw new Error("Delete backup was not found in the configured or default folder");
     const metadata = JSON.parse(await fs.promises.readFile(path.join(backupDir, "backup.json"), "utf8")) as {
       hostId: string;
       expiresAt: number;
@@ -918,6 +1055,7 @@ export function registerSftpIpc(
 
   const handleTransferStart = async (_event: IpcMainInvokeEvent, rawRequest: unknown) => {
     const request = sftpTransferStartRequestSchema.parse(rawRequest);
+    transferManager.setMaxConcurrent(request.fileConcurrency);
     const transport = sftpSessionManager.getTransport(request.sftpSessionId);
     const session = sftpSessionManager.getSession(request.sftpSessionId);
     return transferManager.enqueue(
@@ -1156,8 +1294,10 @@ export function registerSftpIpc(
   ipcMain.handle(sftpIpcChannels.mkdir, handleMkdir);
   ipcMain.handle(sftpIpcChannels.rename, handleRename);
   ipcMain.handle(sftpIpcChannels.copy, handleCopy);
+  ipcMain.handle(sftpIpcChannels.extractArchive, handleExtractArchive);
   ipcMain.handle(sftpIpcChannels.delete, handleDelete);
   ipcMain.handle(sftpIpcChannels.deleteWithBackup, handleDeleteWithBackup);
+  ipcMain.handle(sftpIpcChannels.deleteWithBackupCancel, handleDeleteWithBackupCancel);
   ipcMain.handle(sftpIpcChannels.restoreDeleteBackup, handleRestoreDeleteBackup);
   ipcMain.handle(sftpIpcChannels.operationLogsList, handleOperationLogsList);
   ipcMain.handle(sftpIpcChannels.operationLogAppend, handleOperationLogAppend);
@@ -1271,6 +1411,8 @@ export function registerSftpIpc(
     unsubscribeSftpSessionEvents();
     unsubscribeTransferEvents();
     unsubscribeSyncEvents();
+    for (const controller of deleteBackupOperations.values()) controller.abort();
+    deleteBackupOperations.clear();
     // Clean up any pending keyboard-interactive requests
     for (const [, pending] of pendingKbdInteractive) {
       clearTimeout(pending.timer);

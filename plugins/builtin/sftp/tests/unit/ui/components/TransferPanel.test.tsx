@@ -68,12 +68,14 @@ describe("TransferPanel", () => {
     expect(screen.getByRole("button", { name: /Transfers/ })).toBeTruthy();
   });
 
-  it("shows transfer filters when embedded in the SFTP panel", () => {
+  it("shows only history filters when embedded in the SFTP panel", () => {
     renderWithSftpHost(<TransferPanel embedded />);
 
-    for (const label of ["All", "Active", "Completed", "Failed", "Interrupted"]) {
+    for (const label of ["All", "Completed", "Failed"]) {
       expect(screen.getByRole("button", { name: label })).toBeTruthy();
     }
+    expect(screen.queryByRole("button", { name: "Active" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Interrupted" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Close transfer panel" })).toBeNull();
   });
 });

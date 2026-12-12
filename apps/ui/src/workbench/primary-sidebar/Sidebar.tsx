@@ -99,7 +99,7 @@ export function Sidebar({
     <div className="flex flex-col h-full">
       <InternalPluginSidebarContributions
         enabledPluginIds={enabledInternalPluginIds}
-        openTab={layoutStore.getState().openTab}
+        openTab={(tab) => layoutStore.getState().openTab(tab)}
       />
 
       <SidebarSection
@@ -248,7 +248,6 @@ export function Sidebar({
           </div>
         </div>
       )}
-
       <div className={`${restoreCount ? "" : "mt-auto "}border-t border-border px-3 pt-2 pb-0.5 flex items-center justify-end`}>
         <SidebarUpdateLabel version={__APP_VERSION__} />
       </div>

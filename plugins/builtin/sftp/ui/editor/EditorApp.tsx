@@ -2,6 +2,7 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } fro
 import { useStore } from "zustand";
 import type { StoreApi } from "zustand/vanilla";
 import type { PluginUiHostServices } from "@hypershell/plugin-api";
+import { usePluginI18n } from "@hypershell/plugin-sdk";
 
 import { createEditorStore } from "./stores/editorStore";
 import type { EditorState, EditorTab } from "./stores/editorStore";
@@ -15,6 +16,7 @@ import { getLanguageName } from "../utils/languageDetect";
 interface EditorAppProps {
   sftpSessionId: string;
   host: PluginUiHostServices;
+  initialRemotePath?: string;
 }
 
 interface EditorContentProps {
@@ -25,6 +27,7 @@ interface EditorContentProps {
   onSave: () => void;
   onDownloadBinary: (remotePath: string, fileName: string) => void;
   contextMenuComponent: PluginUiHostServices["ui"]["ContextMenu"];
+  t: (key: string) => string;
 }
 
 // Active-tab pane: no file open, loading, binary (read-only notice), or the editor itself.
@@ -36,11 +39,12 @@ function EditorContent({
   onSave,
   onDownloadBinary,
   contextMenuComponent,
+  t,
 }: EditorContentProps) {
   if (!activeTab) {
     return (
       <div className="flex h-full items-center justify-center text-text-muted">
-        No files open
+        {t("No files open")}
       </div>
     );
   }
@@ -48,7 +52,7 @@ function EditorContent({
   if (activeTab.loading) {
     return (
       <div className="flex h-full items-center justify-center text-text-secondary">
-        Loading {activeTab.fileName}...
+        {t("Loading {fileName}...").replace("{fileName}", activeTab.fileName)}
       </div>
     );
   }
@@ -63,12 +67,12 @@ function EditorContent({
     return (
       <div className="flex h-full flex-col items-center justify-center gap-3 px-6 text-center">
         <p className="text-sm text-text-primary">
-          {failedToLoad ? `Failed to load ${activeTab.fileName}` : `${activeTab.fileName} is a binary file`}
+          {failedToLoad ? t("Failed to load {fileName}").replace("{fileName}", activeTab.fileName) : t("{fileName} is a binary file").replace("{fileName}", activeTab.fileName)}
         </p>
         <p className="max-w-md text-xs text-text-secondary">
           {failedToLoad
-            ? (activeTab.error ?? "This file could not be read from the server.")
-            : "Editing it here would corrupt its contents, so it is open read-only."}
+            ? (activeTab.error ?? t("This file could not be read from the server."))
+            : t("Editing it here would corrupt its contents, so it is open read-only.")}
         </p>
         {!failedToLoad && (
           <div className="flex gap-2">
@@ -77,7 +81,7 @@ function EditorContent({
               className="rounded border border-accent/20 bg-sky-500/10 px-3 py-1 text-xs text-sky-100"
               onClick={() => onDownloadBinary(activeTab.remotePath, activeTab.fileName)}
             >
-              Download
+              {t("Download")}
             </button>
           </div>
         )}
@@ -88,7 +92,7 @@ function EditorContent({
   return (
     <Suspense fallback={
       <div className="flex h-full items-center justify-center text-text-secondary">
-        Loading editor...
+        {t("Loading editor...")}
       </div>
     }>
       <EditorPane
@@ -99,15 +103,18 @@ function EditorContent({
         onSave={onSave}
         canSave={Boolean(activeTab.dirty) && !saving && !sessionDisconnected}
         ContextMenuComponent={contextMenuComponent}
+        t={t}
       />
     </Suspense>
   );
 }
 
-export function EditorApp({ sftpSessionId, host }: EditorAppProps) {
+export function EditorApp({ sftpSessionId, host, initialRemotePath }: EditorAppProps) {
+  const { t } = usePluginI18n(host);
   const store = useMemo(() => createEditorStore(sftpSessionId), [sftpSessionId]);
   const storeRef = useRef(store);
   storeRef.current = store;
+  const openingPathsRef = useRef(new Set<string>());
 
   const tabs = useStore(store, (s) => s.tabs);
   const activeTabId = useStore(store, (s) => s.activeTabId);
@@ -116,6 +123,16 @@ export function EditorApp({ sftpSessionId, host }: EditorAppProps) {
   const [conflict, setConflict] = useState<{ tabId: string } | null>(null);
 
   const activeTab = tabs.find((t) => t.id === activeTabId);
+
+  useEffect(() => {
+    let cancelled = false;
+    void host.appearance.getTheme().then(({ id, variant }) => {
+      if (cancelled) return;
+      document.documentElement.dataset.theme = id;
+      document.documentElement.dataset.variant = variant;
+    }).catch(() => {});
+    return () => { cancelled = true; };
+  }, [host]);
 
   const openFile = useCallback(
     async (remotePath: string) => {
@@ -126,6 +143,10 @@ export function EditorApp({ sftpSessionId, host }: EditorAppProps) {
         s.setActiveTab(existing.id);
         return;
       }
+      // Initial window payload and the legacy open-file IPC event can arrive
+      // back-to-back. Avoid creating duplicate tabs or racing two reads.
+      if (openingPathsRef.current.has(remotePath)) return;
+      openingPathsRef.current.add(remotePath);
 
       const tabId = `tab-${Date.now()}-${Math.random().toString(36).slice(2)}`;
       const fileName = remotePath.split("/").pop() ?? remotePath;
@@ -159,7 +180,7 @@ export function EditorApp({ sftpSessionId, host }: EditorAppProps) {
           storeRef.current.getState().updateTab(tabId, {
             loading: false,
             readOnly: true,
-            error: "Failed to read file",
+            error: t("Failed to read file"),
           });
           return;
         }
@@ -187,13 +208,15 @@ export function EditorApp({ sftpSessionId, host }: EditorAppProps) {
           baseModifiedAt: response.modifiedAt,
         });
       } catch (err) {
-        const message = err instanceof Error ? err.message : "Failed to load file";
+        const message = err instanceof Error ? err.message : t("Failed to load file");
         // Same reasoning as the !response branch above: an unread file must
         // not be savable.
         storeRef.current.getState().updateTab(tabId, { loading: false, readOnly: true, error: message });
+      } finally {
+        openingPathsRef.current.delete(remotePath);
       }
     },
-    [host, sftpSessionId]
+    [host, sftpSessionId, t]
   );
 
   useEffect(() => {
@@ -203,6 +226,10 @@ export function EditorApp({ sftpSessionId, host }: EditorAppProps) {
       if (typeof remotePath === "string") void openFile(remotePath);
     });
   }, [host, openFile, sftpSessionId]);
+
+  useEffect(() => {
+    if (initialRemotePath) void openFile(initialRemotePath);
+  }, [initialRemotePath, openFile]);
 
   useEffect(() => {
     return host.editor.onSessionClosed((event) => {
@@ -232,7 +259,7 @@ export function EditorApp({ sftpSessionId, host }: EditorAppProps) {
       // bridge method throws inside the try and lands in the catch.
       if (!host.isAvailable()) {
         storeRef.current.getState().updateTab(tabId, {
-          error: "Save is unavailable in this build. Restart HyperShell.",
+          error: t("Save is unavailable in this build. Restart HyperShell."),
         });
         return "error";
       }
@@ -282,14 +309,14 @@ export function EditorApp({ sftpSessionId, host }: EditorAppProps) {
         setConflict(null);
         return "written";
       } catch (err) {
-        const message = err instanceof Error ? err.message : "Failed to save file";
+        const message = err instanceof Error ? err.message : t("Failed to save file");
         storeRef.current.getState().updateTab(tabId, { error: message });
         return "error";
       } finally {
         setSaving(false);
       }
     },
-    [host, sftpSessionId]
+    [host, sftpSessionId, t]
   );
 
   // Stable save handler — reads live state to avoid re-registration on every keystroke
@@ -307,6 +334,7 @@ export function EditorApp({ sftpSessionId, host }: EditorAppProps) {
       if (!targetPath) return;
 
       const configuredConcurrency = Number(host.settings.getPlugin("sftp").sftpChunkConcurrency);
+      const configuredFileConcurrency = Number(host.settings.getPlugin("sftp").sftpFileConcurrency);
       await host.sftp.transferStart({
         sftpSessionId,
         operations: [
@@ -314,7 +342,10 @@ export function EditorApp({ sftpSessionId, host }: EditorAppProps) {
         ],
         chunkConcurrency: configuredConcurrency === 2 || configuredConcurrency === 4
           ? configuredConcurrency
-          : 1
+          : 1,
+        fileConcurrency: configuredFileConcurrency === 1 || configuredFileConcurrency === 2 || configuredFileConcurrency === 4
+          ? configuredFileConcurrency
+          : 3
       });
     },
     [host, sftpSessionId]
@@ -323,7 +354,7 @@ export function EditorApp({ sftpSessionId, host }: EditorAppProps) {
   const handleCloseTab = useCallback(
     (tabId: string) => {
       const tab = storeRef.current.getState().tabs.find((t) => t.id === tabId);
-      if (tab?.dirty && !window.confirm(`"${tab.fileName}" has unsaved changes. Close anyway?`)) {
+      if (tab?.dirty && !window.confirm(t("\"{fileName}\" has unsaved changes. Close anyway?").replace("{fileName}", tab.fileName))) {
         return;
       }
       storeRef.current.getState().removeTab(tabId);
@@ -336,7 +367,7 @@ export function EditorApp({ sftpSessionId, host }: EditorAppProps) {
         window.close();
       }
     },
-    []
+    [t]
   );
 
   // Stable keydown — no deps on activeTab/handleSave. While the conflict
@@ -375,17 +406,18 @@ export function EditorApp({ sftpSessionId, host }: EditorAppProps) {
     <div className="relative flex h-screen flex-col bg-base-900 text-text-primary">
       {sessionDisconnected && (
         <div className="bg-red-900/60 px-3 py-1.5 text-center text-xs text-red-200">
-          SFTP session disconnected. Save is disabled.
+          {t("SFTP session disconnected. Save is disabled.")}
         </div>
       )}
 
-      <EditorTabBar store={store} onCloseTab={handleCloseTab} />
+      <EditorTabBar store={store} onCloseTab={handleCloseTab} t={t} />
 
       <EditorToolbar
         store={store}
         onSave={() => void handleSave()}
         saving={saving}
         disabled={sessionDisconnected || Boolean(activeTab?.readOnly)}
+        t={t}
       />
 
       <div className="relative flex-1 overflow-hidden">
@@ -397,10 +429,11 @@ export function EditorApp({ sftpSessionId, host }: EditorAppProps) {
           onSave={() => void handleSave()}
           onDownloadBinary={(remotePath, fileName) => void handleDownloadBinary(remotePath, fileName)}
           contextMenuComponent={host.ui.ContextMenu}
+          t={t}
         />
       </div>
 
-      <EditorStatusBar store={store} />
+      <EditorStatusBar store={store} t={t} />
 
       {conflict ? (
         <SaveConflictDialog
@@ -409,13 +442,13 @@ export function EditorApp({ sftpSessionId, host }: EditorAppProps) {
           onOverwrite={async () => {
             const tab = storeRef.current.getState().tabs.find((t) => t.id === conflict.tabId);
             if (!tab) {
-              return { ok: false, error: "This tab is no longer open." };
+              return { ok: false, error: t("This tab is no longer open.") };
             }
 
             const outcome = await writeTab(tab.id, tab.remotePath, true);
             if (outcome === "error") {
               const message = storeRef.current.getState().tabs.find((t) => t.id === tab.id)?.error;
-              return { ok: false, error: message ?? "Failed to save." };
+              return { ok: false, error: message ?? t("Failed to save.") };
             }
 
             return { ok: true };
@@ -431,38 +464,36 @@ export function EditorApp({ sftpSessionId, host }: EditorAppProps) {
           onSaveAs={async (newPath) => {
             const tab = storeRef.current.getState().tabs.find((t) => t.id === conflict.tabId);
             if (!tab) {
-              return { ok: false, error: "This tab is no longer open." };
+              return { ok: false, error: t("This tab is no longer open.") };
             }
 
             const targetPath = newPath.trim();
             if (!targetPath) {
-              return { ok: false, error: "Enter a path." };
+              return { ok: false, error: t("Enter a path.") };
             }
             if (targetPath === tab.remotePath) {
-              return { ok: false, error: "Choose a different path — that's the file that changed." };
+              return { ok: false, error: t("Choose a different path — that's the file that changed.") };
             }
 
-            // No-clobber check: SFTP has no exists-without-reading primitive,
-            // so a successful stat is our only signal the destination is
-            // already occupied. Refuse rather than silently overwriting an
-            // unrelated file — the user still has Overwrite for the
-            // original path if that's what they actually want.
+            // Refuse to overwrite an unrelated remote file.
             try {
-              await host.sftp.stat({ sftpSessionId, path: targetPath });
-              return { ok: false, error: `${targetPath} already exists — choose a different name.` };
-            } catch {
-              // stat rejecting is the expected "nothing here yet" signal.
+              if (await host.sftp.stat({ sftpSessionId, path: targetPath })) {
+                return { ok: false, error: t("{targetPath} already exists — choose a different name.").replace("{targetPath}", targetPath) };
+              }
+            } catch (error) {
+              return { ok: false, error: error instanceof Error ? error.message : t("Failed to check the destination.") };
             }
 
             const outcome = await writeTab(tab.id, targetPath, true);
             if (outcome === "error") {
               const message = storeRef.current.getState().tabs.find((t) => t.id === tab.id)?.error;
-              return { ok: false, error: message ?? "Failed to save." };
+              return { ok: false, error: message ?? t("Failed to save.") };
             }
 
             return { ok: true };
           }}
           onCancel={() => setConflict(null)}
+          t={t}
         />
       ) : null}
     </div>

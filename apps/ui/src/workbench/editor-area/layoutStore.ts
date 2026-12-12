@@ -66,6 +66,7 @@ export type LayoutState = {
   setTabProcessTitle: (sessionId: string, name: string | null) => void;
   setTabFontSize: (sessionId: string, fontSize: number) => void;
   setTabPluginData: (sessionId: string, pluginId: string, data: Record<string, unknown> | null) => void;
+  mergeTabPluginData: (sessionId: string, data: Record<string, unknown>) => void;
 };
 
 function equalPaneSizes(count: number): number[] {
@@ -512,6 +513,18 @@ export function createLayoutStore(
         return { tabs };
       }),
 
+    mergeTabPluginData: (sessionId, data) =>
+      set((state) => {
+        const index = state.tabs.findIndex((tab) => tab.sessionId === sessionId);
+        if (index === -1) return state;
+        const current = state.tabs[index].pluginData ?? {};
+        const nextPluginData = { ...current, ...data };
+        if (JSON.stringify(current) === JSON.stringify(nextPluginData)) return state;
+        const tabs = [...state.tabs];
+        tabs[index] = { ...tabs[index], pluginData: nextPluginData };
+        return { tabs };
+      }),
+
     setTabFontSize: (sessionId, fontSize) =>
       set((state) => {
         const index = state.tabs.findIndex((tab) => tab.sessionId === sessionId);
@@ -534,7 +547,7 @@ export function createLayoutStore(
 export const layoutStore = createLayoutStore();
 
 function isRendererOwnedTab(tab: LayoutTab): boolean {
-  return tab.type === "plugin" || Boolean(tab.pluginId);
+  return tab.type === "plugin" || tab.type === "project-logs" || Boolean(tab.pluginId);
 }
 
 export function serializeWorkspaceLayout(

@@ -20,9 +20,10 @@ interface EditorPaneProps {
   onSave: () => void;
   canSave: boolean;
   ContextMenuComponent: PluginRenderer;
+  t: (key: string) => string;
 }
 
-export function EditorPane({ store, tabId, content, onSave, canSave, ContextMenuComponent }: EditorPaneProps) {
+export function EditorPane({ store, tabId, content, onSave, canSave, ContextMenuComponent, t }: EditorPaneProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const viewRef = useRef<EditorView | null>(null);
   const wrapCompartment = useRef(new Compartment());
@@ -113,7 +114,6 @@ export function EditorPane({ store, tabId, content, onSave, canSave, ContextMenu
       view.destroy();
       viewRef.current = null;
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tabId]);
 
   // Reconfigure settings via compartments
@@ -201,10 +201,10 @@ export function EditorPane({ store, tabId, content, onSave, canSave, ContextMenu
           view.dispatch({ changes: { from, to, insert: "" } });
           view.focus();
         })
-        .catch(() => toast.error("Failed to copy to clipboard"));
+        .catch(() => toast.error(t("Failed to copy to clipboard")));
     },
     onCopy: () => {
-      copySelection().catch(() => toast.error("Failed to copy to clipboard"));
+      copySelection().catch(() => toast.error(t("Failed to copy to clipboard")));
     },
     onPaste: () => {
       const view = viewRef.current;
@@ -219,7 +219,7 @@ export function EditorPane({ store, tabId, content, onSave, canSave, ContextMenu
           });
           view.focus();
         })
-        .catch(() => toast.error("Failed to read clipboard"));
+        .catch(() => toast.error(t("Failed to read clipboard")));
     },
     onSelectAll: () => {
       const view = viewRef.current;
@@ -265,7 +265,8 @@ export function EditorPane({ store, tabId, content, onSave, canSave, ContextMenu
               canRedo: menu.canRedo,
               canSave,
             },
-            handlers
+            handlers,
+            t
           )}
           onClose={() => setMenu(null)}
         />

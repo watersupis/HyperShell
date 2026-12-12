@@ -1,4 +1,4 @@
-import { createReadStream as fsCreateReadStream, readFileSync } from "node:fs";
+import { createReadStream as fsCreateReadStream, readFileSync, statSync } from "node:fs";
 import { createHash, randomBytes } from "node:crypto";
 import type { Readable } from "node:stream";
 import ssh2, { Client, type ConnectConfig, type SFTPWrapper, type Stats } from "ssh2";
@@ -41,6 +41,7 @@ export interface SftpEntry {
   size: number;
   modifiedAt: string;
   isDirectory: boolean;
+  entryType?: "symlink" | "fifo" | "socket" | "block-device" | "character-device";
   permissions: number;
   owner: number;
   group: number;
@@ -56,6 +57,10 @@ export interface SftpUploadOptions {
    * stale temp from an older upload, a concurrent writer) starts over.
    */
   resumeOffset?: number;
+  /** Number of independent remote write workers for this file. */
+  chunkConcurrency?: 1 | 2 | 4;
+  /** Internal/test tuning knob; production callers should use the default. */
+  chunkSize?: number;
   /** Called with cumulative bytes transferred as the local file streams up. */
   onProgress?: (bytesTransferred: number) => void;
   /** Abort mid-flight. A resumable upload keeps its partial temp file. */
@@ -71,6 +76,7 @@ export interface SftpTransportHandle {
   mkdir(remotePath: string): Promise<void>;
   rename(oldPath: string, newPath: string): Promise<void>;
   remove(remotePath: string, recursive?: boolean): Promise<void>;
+  exec(command: string): Promise<void>;
   readFile(remotePath: string): Promise<Buffer>;
   writeFile(remotePath: string, data: Buffer): Promise<void>;
   /**
@@ -81,6 +87,7 @@ export interface SftpTransportHandle {
    * stream on this interface, so the invariant cannot be bypassed.
    */
   upload(localPath: string, remotePath: string, options?: SftpUploadOptions): Promise<void>;
+  cleanupUploadArtifacts?(remotePath: string): Promise<void>;
   createReadStream(remotePath: string, options?: { start?: number }): Readable;
   onEvent(listener: (event: SessionTransportEvent) => void): () => void;
 }
@@ -177,6 +184,10 @@ function isPermissionDenied(error: unknown): boolean {
   );
 }
 
+function isLocalSourceMissing(error: unknown): boolean {
+  return error instanceof Error && (error as NodeJS.ErrnoException).code === "ENOENT";
+}
+
 const MAX_FILENAME_BYTES = 255;
 
 /**
@@ -201,7 +212,7 @@ export function truncateForTempName(baseName: string, reservedBytes: number): st
  * directory scanners (sync) can recognise a temp stranded by a killed process
  * or a never-resumed transfer and skip it rather than treat it as content.
  */
-export const REMOTE_WRITE_TEMP_NAME = /\.hypershell-(?:[0-9a-f]{12}|upload)\.tmp$/;
+export const REMOTE_WRITE_TEMP_NAME = /\.hypershell-(?:(?:[0-9a-f]{12}|upload)\.tmp|upload-[0-9a-f]{12}\.manifest)$/;
 
 /**
  * Resumable uploads need a deterministic temp name \u2014 a later attempt has to
@@ -210,6 +221,7 @@ export const REMOTE_WRITE_TEMP_NAME = /\.hypershell-(?:[0-9a-f]{12}|upload)\.tmp
  * other's temp file.
  */
 const RESUMABLE_TEMP_SUFFIX = ".hypershell-upload.tmp";
+const DEFAULT_UPLOAD_CHUNK_SIZE = 8 * 1024 * 1024;
 
 function randomTempSuffix(): string {
   return `.hypershell-${randomBytes(6).toString("hex")}.tmp`;
@@ -364,12 +376,20 @@ export function buildConnectConfig(
 function buildEntry(path: string, attrs: Stats): SftpEntry {
   const name = path.split("/").filter(Boolean).at(-1) ?? path;
   const mode = attrs.mode ?? 0;
+  const fileType = mode & 0o170000;
+  const entryType = fileType === 0o120000 ? "symlink"
+    : fileType === 0o010000 ? "fifo"
+      : fileType === 0o140000 ? "socket"
+        : fileType === 0o060000 ? "block-device"
+          : fileType === 0o020000 ? "character-device"
+            : undefined;
   return {
     name,
     path,
     size: attrs.size ?? 0,
     modifiedAt: new Date((attrs.mtime ?? 0) * 1000).toISOString(),
     isDirectory: (mode & 0o40000) !== 0,
+    ...(entryType ? { entryType } : {}),
     permissions: mode & 0o7777,
     owner: attrs.uid ?? 0,
     group: attrs.gid ?? 0
@@ -841,6 +861,192 @@ export function createSftpTransport(
       }
     }
 
+    const chunkConcurrency = uploadOptions.chunkConcurrency ?? 1;
+    if (chunkConcurrency > 1) {
+      const manifestSuffix = `.hypershell-upload-${createHash("sha256").update(targetPath).digest("hex").slice(0, 12)}.manifest`;
+      const manifestPath = buildSiblingTempPath(targetPath, manifestSuffix).tempPath;
+      const chunkSize = Math.max(64 * 1024, uploadOptions.chunkSize ?? DEFAULT_UPLOAD_CHUNK_SIZE);
+      let fileSize = 0;
+      const chunkHashes: string[] = [];
+      const fileHasher = createHash("sha256");
+      const readLocalChunk = (start: number, end: number) => new Promise<Buffer>((resolve, reject) => {
+        const chunks: Buffer[] = [];
+        const stream = fsCreateReadStream(localPath, { start, end: end - 1 });
+        stream.on("data", (chunk: Buffer | string) => chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)));
+        stream.on("error", reject);
+        stream.on("end", () => resolve(Buffer.concat(chunks)));
+      });
+      try {
+        fileSize = statSync(localPath).size;
+        const chunkCount = Math.ceil(fileSize / chunkSize);
+        for (let index = 0; index < chunkCount; index += 1) {
+          const start = index * chunkSize;
+          const chunk = await readLocalChunk(start, Math.min(fileSize, start + chunkSize));
+          fileHasher.update(chunk);
+          chunkHashes.push(createHash("sha256").update(chunk).digest("hex"));
+        }
+      } catch (error) {
+        if (isLocalSourceMissing(error)) {
+          await unlinkQuietly(sftpSession, temp.tempPath);
+          await unlinkQuietly(sftpSession, manifestPath);
+        }
+        throw error;
+      }
+      const chunkCount = Math.ceil(fileSize / chunkSize);
+      const fileHash = fileHasher.digest("hex");
+      const resumableChunks = resumable;
+      let completed = new Set<number>();
+
+      if (resumableChunks) {
+        let manifestRead = false;
+        try {
+          const parsed = JSON.parse((await readFile(manifestPath)).toString("utf8")) as {
+            fileSize?: number;
+            fileHash?: string;
+            chunkSize?: number;
+            chunkHashes?: unknown[];
+            completed?: unknown[];
+          };
+          manifestRead = true;
+          if (parsed.fileSize === fileSize && parsed.fileHash === fileHash && parsed.chunkSize === chunkSize && Array.isArray(parsed.chunkHashes) && parsed.chunkHashes.length === chunkHashes.length && parsed.chunkHashes.every((hash, index) => hash === chunkHashes[index]) && Array.isArray(parsed.completed)) {
+            completed = new Set(parsed.completed.filter((index): index is number => Number.isSafeInteger(index) && Number(index) >= 0 && Number(index) < chunkCount));
+          }
+        } catch {
+          // A legacy sequential partial can safely resume only at complete chunks.
+        }
+        if (completed.size > 0) {
+          try {
+            const requiredSize = Math.max(...[...completed].map((index) => Math.min(fileSize, (index + 1) * chunkSize)));
+            if ((await stat(temp.tempPath)).size < requiredSize) completed.clear();
+          } catch {
+            completed.clear();
+          }
+        } else if (!manifestRead) {
+          if (resumeOffset > 0) {
+            try {
+              if ((await stat(temp.tempPath)).size >= resumeOffset) {
+                for (let index = 0; index < chunkCount; index += 1) {
+                  if ((index + 1) * chunkSize <= resumeOffset) completed.add(index);
+                }
+              }
+            } catch { /* no partial */ }
+          }
+        }
+      }
+
+      const manifest = () => JSON.stringify({ fileSize, fileHash, chunkSize, chunkHashes, completed: [...completed].sort((a, b) => a - b) });
+      let manifestWrite = Promise.resolve();
+      const persistManifest = () => {
+        manifestWrite = manifestWrite.then(() => writeFile(manifestPath, Buffer.from(manifest(), "utf8")));
+        return manifestWrite;
+      };
+
+      try {
+        await persistManifest();
+        const handle = await new Promise<Buffer>((resolve, reject) => {
+          sftpSession.open(temp.tempPath, completed.size > 0 ? "r+" : "w", (error, opened) => {
+            if (error) reject(error);
+            else resolve(opened);
+          });
+        });
+        const readRemoteChunk = (remoteHandle: Buffer, position: number, length: number) => new Promise<Buffer>((resolve, reject) => {
+          const buffer = Buffer.alloc(length);
+          let received = 0;
+          const readNext = () => {
+            if (received >= length) return resolve(buffer);
+            sftpSession.read(remoteHandle, buffer, received, length - received, position + received, (error, bytesRead) => {
+              if (error) return reject(error);
+              if (bytesRead <= 0) return resolve(buffer.subarray(0, received));
+              received += bytesRead;
+              readNext();
+            });
+          };
+          readNext();
+        });
+        for (const index of [...completed]) {
+          const start = index * chunkSize;
+          const length = Math.min(fileSize, start + chunkSize) - start;
+          const remoteChunk = await readRemoteChunk(handle, start, length);
+          if (remoteChunk.length !== length || createHash("sha256").update(remoteChunk).digest("hex") !== chunkHashes[index]) {
+            completed.delete(index);
+          }
+        }
+        await persistManifest();
+        let nextChunk = 0;
+        let bytesTransferred = [...completed].reduce((total, index) => {
+          const end = Math.min(fileSize, (index + 1) * chunkSize);
+          return total + Math.max(0, end - index * chunkSize);
+        }, 0);
+        uploadOptions.onProgress?.(bytesTransferred);
+        let workerError: unknown;
+
+        const writeChunk = (buffer: Buffer, position: number) => new Promise<void>((resolve, reject) => {
+          sftpSession.write(handle, buffer, 0, buffer.length, position, (error) => error ? reject(error) : resolve());
+        });
+        const worker = async () => {
+          while (!workerError) {
+            if (uploadOptions.signal?.aborted) throw new Error("Upload aborted");
+            const index = nextChunk++;
+            if (index >= chunkCount) return;
+            if (completed.has(index)) continue;
+            const start = index * chunkSize;
+            const buffer = await readLocalChunk(start, Math.min(fileSize, start + chunkSize));
+            if (createHash("sha256").update(buffer).digest("hex") !== chunkHashes[index]) {
+              throw new Error("Local file changed during parallel upload");
+            }
+            if (uploadOptions.signal?.aborted) throw new Error("Upload aborted");
+            await writeChunk(buffer, start);
+            completed.add(index);
+            bytesTransferred += buffer.length;
+            uploadOptions.onProgress?.(bytesTransferred);
+            await persistManifest();
+          }
+        };
+
+        try {
+          const results = await Promise.allSettled(Array.from({ length: Math.min(chunkConcurrency, Math.max(1, chunkCount)) }, async () => {
+            try { await worker(); } catch (error) { workerError ??= error; throw error; }
+          }));
+          await manifestWrite;
+          const failedWorker = results.find((result) => result.status === "rejected");
+          if (failedWorker?.status === "rejected") throw failedWorker.reason;
+        } finally {
+          await new Promise<void>((resolve) => sftpSession.close(handle, () => resolve()));
+        }
+        const completedStat = await stat(temp.tempPath);
+        if (completedStat.size !== fileSize) {
+          throw new Error(`Parallel upload verification failed: expected ${fileSize} bytes, received ${completedStat.size}`);
+        }
+        const verifyHandle = await new Promise<Buffer>((resolve, reject) => {
+          sftpSession.open(temp.tempPath, "r", (error, opened) => error ? reject(error) : resolve(opened));
+        });
+        try {
+          for (let index = 0; index < chunkCount; index += 1) {
+            const start = index * chunkSize;
+            const length = Math.min(fileSize, start + chunkSize) - start;
+            const remoteChunk = await readRemoteChunk(verifyHandle, start, length);
+          if (remoteChunk.length !== length || createHash("sha256").update(remoteChunk).digest("hex") !== chunkHashes[index]) {
+              throw new Error(`Parallel upload final verification failed at chunk ${index}`);
+            }
+          }
+        } finally {
+          await new Promise<void>((resolve) => sftpSession.close(verifyHandle, () => resolve()));
+        }
+      } catch (error) {
+        if (!resumableChunks || isLocalSourceMissing(error)) {
+          await unlinkQuietly(sftpSession, temp.tempPath);
+          await unlinkQuietly(sftpSession, manifestPath);
+        }
+        if (isPermissionDenied(error)) throw tempCreateDeniedError(remotePath, temp, error);
+        throw error;
+      }
+
+      await preserveMode(temp.tempPath, originalMode);
+      await renameTempIntoPlace(sftpSession, temp.tempPath, targetPath, resumable);
+      await unlinkQuietly(sftpSession, manifestPath);
+      return;
+    }
+
     try {
       await new Promise<void>((resolve, reject) => {
         const signal = uploadOptions.signal;
@@ -925,7 +1131,7 @@ export function createSftpTransport(
       // A resumable partial is the resume file — keep it so a later attempt
       // can continue where this one died. A non-resumable temp is a stray —
       // remove it, best-effort, before classifying.
-      if (!resumable) {
+      if (!resumable || isLocalSourceMissing(error)) {
         await unlinkQuietly(sftpSession, temp.tempPath);
       }
       if (isPermissionDenied(error)) {
@@ -941,6 +1147,16 @@ export function createSftpTransport(
     await renameTempIntoPlace(sftpSession, temp.tempPath, targetPath, resumable);
   }
 
+  async function cleanupUploadArtifacts(remotePath: string): Promise<void> {
+    const sftpSession = requireSftp();
+    const targetPath = await resolveWriteTarget(sftpSession, remotePath);
+    const tempPath = buildSiblingTempPath(targetPath, RESUMABLE_TEMP_SUFFIX).tempPath;
+    const manifestSuffix = `.hypershell-upload-${createHash("sha256").update(targetPath).digest("hex").slice(0, 12)}.manifest`;
+    const manifestPath = buildSiblingTempPath(targetPath, manifestSuffix).tempPath;
+    await unlinkQuietly(sftpSession, tempPath);
+    await unlinkQuietly(sftpSession, manifestPath);
+  }
+
   function createReadStream(remotePath: string, options?: { start?: number }): Readable {
     return requireSftp().createReadStream(remotePath, options);
   }
@@ -952,6 +1168,23 @@ export function createSftpTransport(
     };
   }
 
+  function exec(command: string): Promise<void> {
+    const connection = client;
+    if (!connection) return Promise.reject(new Error("SSH connection is unavailable"));
+    return new Promise<void>((resolve, reject) => {
+      connection.exec(command, (error, channel) => {
+        if (error) { reject(error); return; }
+        let stderr = "";
+        channel.stderr.on("data", (chunk: Buffer | string) => { stderr += chunk.toString(); });
+        channel.once("error", reject);
+        channel.once("close", (code: number | undefined, signal: string | undefined) => {
+          if (code === 0) resolve();
+          else reject(new Error(stderr.trim() || `Remote command failed (code=${code ?? "unknown"}, signal=${signal ?? "none"})`));
+        });
+      });
+    });
+  }
+
   return {
     connect,
     disconnect,
@@ -961,9 +1194,11 @@ export function createSftpTransport(
     mkdir,
     rename,
     remove,
+    exec,
     readFile,
     writeFile,
     upload,
+    cleanupUploadArtifacts,
     createReadStream,
     onEvent
   };

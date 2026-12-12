@@ -3,13 +3,14 @@ import { toast } from "sonner";
 import type { PluginTerminalToolbarProps } from "@hypershell/plugin-api";
 import { usePluginI18n } from "@hypershell/plugin-sdk";
 import { connectSftpWithChallenges } from "./connectSftp";
-import { activateExistingSftpTab, connectSftpOncePerHost } from "./openSftpTab";
+import { connectSftpOncePerHost, findSftpTabForHost } from "./openSftpTab";
 
-export function SftpTerminalToolbar({ session, host, openTab, getWorkspaceTabs, activateTab }: PluginTerminalToolbarProps) {
+export function SftpTerminalToolbar({ session, host, openTab, getWorkspaceTabs, activateTab, updateTabPluginData }: PluginTerminalToolbarProps) {
   const { t } = usePluginI18n(host);
   const [busy, setBusy] = useState(false);
   if (session.transport !== "ssh" || !session.hostId) return null;
   const hostId = session.hostId;
+  const existingSftpTab = findSftpTabForHost(getWorkspaceTabs(), hostId);
 
   const openSftp = async () => {
     if (!session.workingDirectory) {
@@ -21,7 +22,13 @@ export function SftpTerminalToolbar({ session, host, openTab, getWorkspaceTabs, 
     try {
       const allowMultiple = host.settings.getPlugin("sftp").allowMultipleBrowsersPerHost === true;
       const keepAliveSeconds = Number(host.settings.getPlugin("sftp").keepAliveSeconds ?? 30);
-      if (activateExistingSftpTab(getWorkspaceTabs(), hostId, allowMultiple, activateTab)) return;
+      const existingTab = findSftpTabForHost(getWorkspaceTabs(), hostId);
+      if (!allowMultiple && existingTab) {
+        updateTabPluginData(existingTab.sessionId, { initialRemotePath: session.workingDirectory });
+        activateTab(existingTab.sessionId);
+        toast.message(t("Opened existing SFTP browser at current directory"));
+        return;
+      }
       const record = (await host.hostManagement.hosts.list()).find((item) => item.id === session.hostId);
       if (!record) throw new Error(t("No saved SSH host matches this terminal"));
       const connectionHost = {
@@ -59,9 +66,10 @@ export function SftpTerminalToolbar({ session, host, openTab, getWorkspaceTabs, 
     <button
       type="button"
       disabled={busy || !session.workingDirectory}
+      aria-pressed={Boolean(existingSftpTab)}
       onClick={() => void openSftp()}
-      className="rounded p-1 text-text-muted transition-colors hover:text-text-primary disabled:cursor-not-allowed disabled:opacity-40"
-      title={t(session.workingDirectory ? "Open SFTP at current directory" : "Waiting for the remote shell to report its current directory")}
+      className={`rounded p-1 transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${existingSftpTab ? "bg-accent/15 text-accent hover:bg-accent/25" : "text-text-muted hover:text-text-primary"}`}
+      title={t(existingSftpTab ? "SFTP already open — click to navigate to current directory" : session.workingDirectory ? "Open SFTP at current directory" : "Waiting for the remote shell to report its current directory")}
       aria-label={t("Open SFTP at current directory")}
     >
       <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">

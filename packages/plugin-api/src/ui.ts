@@ -65,8 +65,10 @@ import type {
   SftpConnectRequest,
   SftpConnectResponse,
   SftpCopyRequest,
+  SftpExtractArchiveRequest,
   SftpDeleteRequest,
   SftpDeleteWithBackupRequest,
+  SftpDeleteWithBackupCancelRequest,
   SftpDeleteWithBackupResponse,
   SftpDragOutRequest,
   SftpDragOutResponse,
@@ -183,6 +185,12 @@ export type PluginLocale = "en" | "zh-CN";
 
 export interface PluginUiHostServices {
   isAvailable(): boolean;
+  logger: {
+    debug(pluginId: string, ...values: unknown[]): void;
+    info(pluginId: string, ...values: unknown[]): void;
+    warn(pluginId: string, ...values: unknown[]): void;
+    error(pluginId: string, ...values: unknown[]): void;
+  };
   externalPlugins: {
     list(): Promise<Array<{
       manifest: Pick<PluginManifest, "id" | "dataImports">;
@@ -211,6 +219,9 @@ export interface PluginUiHostServices {
     getLocale(): PluginLocale;
     translate(key: string, locale?: PluginLocale): string;
     subscribe(listener: () => void): () => void;
+  };
+  appearance: {
+    getTheme(): Promise<{ id: string; variant: "light" | "dark" }>;
   };
   settings: {
     getPlugin(pluginId: string): Readonly<Record<string, unknown>>;
@@ -296,6 +307,7 @@ export interface PluginUiHostServices {
     getHome(): Promise<{ path: string }>;
     getDrives(): Promise<FsGetDrivesResponse>;
     openItem(request: { path: string }): Promise<void>;
+    openDirectory(request: { kind: "sftp-delete-backups"; path?: string }): Promise<void>;
     showInFolder(request: { path: string }): Promise<void>;
     trash(request: { path: string }): Promise<void>;
     rename(request: { oldPath: string; newPath: string }): Promise<void>;
@@ -352,13 +364,15 @@ export interface PluginSftpUiServices {
   readFile(request: SftpReadFileRequest): Promise<SftpReadFileResponse>;
   writeFile(request: SftpWriteFileRequest): Promise<SftpWriteFileResponse>;
   list(request: SftpListRequest): Promise<SftpListResponse>;
-  stat(request: SftpStatRequest): Promise<SftpEntry>;
+  stat(request: SftpStatRequest): Promise<SftpEntry | null>;
   chmod(request: SftpChmodRequest): Promise<void>;
   mkdir(request: SftpMkdirRequest): Promise<void>;
   rename(request: SftpRenameRequest): Promise<void>;
   copy(request: SftpCopyRequest): Promise<void>;
+  extractArchive(request: SftpExtractArchiveRequest): Promise<void>;
   delete(request: SftpDeleteRequest): Promise<void>;
   deleteWithBackup(request: SftpDeleteWithBackupRequest): Promise<SftpDeleteWithBackupResponse>;
+  deleteWithBackupCancel(request: SftpDeleteWithBackupCancelRequest): Promise<void>;
   restoreDeleteBackup(request: SftpRestoreDeleteBackupRequest): Promise<TransferJob[]>;
   operationLogsList(request: { hostId: string }): Promise<SftpOperationLog[]>;
   operationLogAppend(request: { hostId: string; log: SftpOperationLog }): Promise<void>;
@@ -427,6 +441,7 @@ export interface PluginWorkspaceToolbarButtonProps {
 export interface PluginTerminalToolbarProps {
   getWorkspaceTabs(): PluginTabRequest[];
   activateTab(sessionId: string): void;
+  updateTabPluginData(sessionId: string, data: Record<string, unknown>): void;
   session: {
     sessionId: string;
     transport: string;

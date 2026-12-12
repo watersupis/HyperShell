@@ -16,11 +16,12 @@ import { createSystemApi, type SystemApi } from "./api/systemApi";
 import { createLocalApi, type LocalApi } from "./api/localApi";
 import { createFilesApi, type FilesApi, type FilePathResolver } from "./api/filesApi";
 import { createPluginsApi, type PluginsApi } from "./api/pluginsApi";
+import { createProjectLogsApi, type ProjectLogsApi } from "./api/projectLogsApi";
 
 export type { PreloadIpcRenderer, PreloadLogger } from "./api/types";
 export type { FilePathResolver } from "./api/filesApi";
 
-export interface DesktopApi extends SessionApi, HostsApi, SftpApi, GroupsTagsApi, HostProfilesApi, SerialApi, FsApi, WorkspaceApi, SshKeysApi, PortForwardApi, RecordingApi, SettingsApi, UpdateApi, SystemApi, LocalApi, FilesApi, PluginsApi {}
+export interface DesktopApi extends SessionApi, HostsApi, SftpApi, GroupsTagsApi, HostProfilesApi, SerialApi, FsApi, WorkspaceApi, SshKeysApi, PortForwardApi, RecordingApi, SettingsApi, UpdateApi, SystemApi, LocalApi, FilesApi, PluginsApi, ProjectLogsApi {}
 
 export function createDesktopApi(
   ipcRenderer: PreloadIpcRenderer,
@@ -45,5 +46,6 @@ export function createDesktopApi(
     ...createLocalApi(ipcRenderer, logger),
     ...createFilesApi(filePathResolver),
     ...createPluginsApi(ipcRenderer, logger),
+    ...createProjectLogsApi(ipcRenderer, logger),
   };
 }

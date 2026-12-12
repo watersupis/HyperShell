@@ -203,9 +203,10 @@ export function SftpBottomPanel({
                                   type="button"
                                   disabled={undoingLogId !== null}
                                   onClick={() => onUndo(log.id)}
+                                  title={log.undoData.undoError ? `${t("Retry undo")}: ${String(log.undoData.undoError)}` : t("Undo")}
                                   className="rounded px-2 py-0.5 text-[10px] font-medium text-accent hover:bg-accent/10 disabled:cursor-not-allowed disabled:opacity-40"
                                 >
-                                  {undoingLogId === log.id ? t("Undoing...") : t("Undo")}
+                                  {undoingLogId === log.id ? t("Undoing...") : log.undoData.undoError ? t("Retry undo") : t("Undo")}
                                 </button>
                               ) : null}
                             </td>

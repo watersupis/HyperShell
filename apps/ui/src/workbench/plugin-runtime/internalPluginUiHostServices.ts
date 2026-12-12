@@ -17,9 +17,17 @@ import { ContextMenu } from "../shared/ContextMenu";
 
 import { useConnectionChallengeStore } from "../shell/connections/challenges/connectionChallengeStore";
 import { pickTmuxSession } from "../shell/connections/challenges/connectionChallengeFlows";
+import { appendProjectLog } from "../logs/projectLogStore";
+import { appThemeVariant, resolveAppTheme } from "../shell/settings/appThemes";
 
 const hostChangeListeners = new Set<() => void>();
 const emptyPluginSettings = Object.freeze({});
+const pluginLogger = {
+  debug: (pluginId: string, ...values: unknown[]) => appendProjectLog("debug", `plugin:${pluginId}`, ...values),
+  info: (pluginId: string, ...values: unknown[]) => appendProjectLog("info", `plugin:${pluginId}`, ...values),
+  warn: (pluginId: string, ...values: unknown[]) => appendProjectLog("warn", `plugin:${pluginId}`, ...values),
+  error: (pluginId: string, ...values: unknown[]) => appendProjectLog("error", `plugin:${pluginId}`, ...values),
+};
 
 function notifyHostsChanged() {
   for (const listener of hostChangeListeners) listener();
@@ -27,6 +35,7 @@ function notifyHostsChanged() {
 
 export const internalPluginUiHostServices: PluginUiHostServices = {
   isAvailable: hasShell,
+  logger: pluginLogger,
   externalPlugins: {
     list: () => getShell().pluginsList(),
     invoke: (request) => getShell().pluginsInvoke(request),
@@ -53,6 +62,13 @@ export const internalPluginUiHostServices: PluginUiHostServices = {
     translate,
     subscribe: (listener) => settingsStore.subscribe(() => listener()),
   },
+  appearance: {
+    getTheme: async () => {
+      await settingsStore.getState().load();
+      const id = resolveAppTheme(settingsStore.getState().settings.appearance.appTheme, window.matchMedia("(prefers-color-scheme: dark)").matches);
+      return { id, variant: appThemeVariant(id) };
+    },
+  },
   settings: {
     getPlugin: (pluginId) =>
       settingsStore.getState().settings.pluginSettings[pluginId] ?? emptyPluginSettings,
@@ -76,8 +92,10 @@ export const internalPluginUiHostServices: PluginUiHostServices = {
     mkdir: (request) => getShell().sftpMkdir(request),
     rename: (request) => getShell().sftpRename(request),
     copy: (request) => getShell().sftpCopy(request),
+    extractArchive: (request) => getShell().sftpExtractArchive(request),
     delete: (request) => getShell().sftpDelete(request),
     deleteWithBackup: (request) => getShell().sftpDeleteWithBackup(request),
+    deleteWithBackupCancel: (request) => getShell().sftpDeleteWithBackupCancel(request),
     restoreDeleteBackup: (request) => getShell().sftpRestoreDeleteBackup(request),
     operationLogsList: (request) => getShell().sftpOperationLogsList(request),
     operationLogAppend: (request) => getShell().sftpOperationLogAppend(request),
@@ -190,6 +208,7 @@ export const internalPluginUiHostServices: PluginUiHostServices = {
     getHome: () => getShell().fsGetHome(),
     getDrives: () => getShell().fsGetDrives(),
     openItem: (request) => getShell().fsOpenItem(request),
+    openDirectory: (request) => getShell().fsOpenTerminalDirectory(request),
     showInFolder: (request) => getShell().fsShowInFolder(request),
     trash: (request) => getShell().fsTrash(request),
     rename: (request) => getShell().fsRename(request),

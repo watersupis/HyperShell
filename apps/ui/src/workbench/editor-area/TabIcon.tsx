@@ -18,6 +18,9 @@ function stateTint(sessionState: string | undefined, isActive: boolean): string 
 }
 
 function TransportGlyph({ tab }: { tab: LayoutTab }) {
+  if (tab.type === "project-logs") {
+    return <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3 2.5h10v11H3zM5.5 5.5h5M5.5 8h5M5.5 10.5h3" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" /></svg>;
+  }
   if (isPluginWorkspaceTab(tab)) {
     return (
       <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">

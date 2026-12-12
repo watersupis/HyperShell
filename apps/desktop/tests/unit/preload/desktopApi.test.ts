@@ -319,6 +319,14 @@ describe("createDesktopApi", () => {
     });
   });
 
+  it("preserves a missing-path result from sftpStat", async () => {
+    const fake = createFakeIpcRenderer();
+    fake.invoke.mockResolvedValueOnce(null);
+    const api = createDesktopApi(fake.ipcRenderer);
+
+    await expect(api.sftpStat({ sftpSessionId: "sftp-1", path: "/missing" })).resolves.toBeNull();
+  });
+
   it("validates chmod request and routes through invoke", async () => {
     const fake = createFakeIpcRenderer();
     const api = createDesktopApi(fake.ipcRenderer);

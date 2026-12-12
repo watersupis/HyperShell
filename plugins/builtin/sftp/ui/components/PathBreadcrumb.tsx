@@ -112,7 +112,6 @@ export const PathBreadcrumb = forwardRef<PathBreadcrumbHandle, PathBreadcrumbPro
             setEditValue(path);
           }}
           className="w-full rounded bg-base-800 px-1.5 py-0.5 text-text-primary outline-none ring-1 ring-accent/50"
-          // eslint-disable-next-line jsx-a11y/no-autofocus -- focuses the field the user just opened this editor to fill
           autoFocus
         />
       </div>
@@ -123,10 +122,18 @@ export const PathBreadcrumb = forwardRef<PathBreadcrumbHandle, PathBreadcrumbPro
   const crumbs = isWindowsPath
     ? buildWindowsCrumbs(path)
     : buildPosixCrumbs(path || "/");
+  const visibleCrumbs: Array<BreadcrumbItem & { ellipsis: boolean }> = crumbs.length > 4
+    ? [
+        { ...crumbs[0]!, ellipsis: false },
+        { label: "…", path, ellipsis: true },
+        ...crumbs.slice(-2).map((crumb) => ({ ...crumb, ellipsis: false })),
+      ]
+    : crumbs.map((crumb) => ({ ...crumb, ellipsis: false }));
 
   return (
     <div
-      className="flex min-w-0 flex-1 items-center gap-0.5 overflow-hidden text-[11px] text-text-secondary"
+      className="flex min-w-0 flex-1 items-center overflow-hidden text-[11px] text-text-secondary"
+      title={path}
       onDoubleClick={() => {
         if (editable) {
           setEditValue(path);
@@ -134,17 +141,21 @@ export const PathBreadcrumb = forwardRef<PathBreadcrumbHandle, PathBreadcrumbPro
         }
       }}
     >
-      {crumbs.map((crumb, index) => (
-        <span key={crumb.path} className="flex shrink-0 items-center">
-          {index > 0 && <span className="mx-1 text-text-secondary/50">{separator}</span>}
-          <button
-            type="button"
-            title={crumb.path}
-            className="max-w-[140px] truncate hover:text-text-primary hover:underline"
-            onClick={() => onNavigate(crumb.path)}
-          >
-            {crumb.label}
-          </button>
+      {visibleCrumbs.map((item, index) => (
+        <span key={item.ellipsis ? `ellipsis:${path}` : item.path} className="flex shrink-0 items-center">
+          {index > 0 && <span className="mx-0.5 text-text-muted/70">{separator}</span>}
+          {item.ellipsis ? (
+            <span aria-label={path} className="px-0.5 text-text-muted">…</span>
+          ) : (
+            <button
+              type="button"
+              title={item.path}
+              className="max-w-[140px] truncate rounded px-0.5 hover:bg-base-700/70 hover:text-text-primary"
+              onClick={() => onNavigate(item.path)}
+            >
+              {item.label}
+            </button>
+          )}
         </span>
       ))}
     </div>

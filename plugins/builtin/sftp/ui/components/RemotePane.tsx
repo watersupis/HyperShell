@@ -9,11 +9,10 @@ import {
 import type React from "react";
 import { useStore } from "zustand";
 import type { StoreApi } from "zustand";
-import { toast } from "sonner";
 
 import type { SftpEntry } from "@hypershell/plugin-api";
 import type { SftpStoreState } from "../sftpStore";
-import { getParentPath, joinRemotePath } from "../utils/fileUtils";
+import { getParentPath } from "../utils/fileUtils";
 import { createRequestGuard, type RequestGuard } from "../utils/requestGuard";
 import { FileContextMenu, fileContextIcons, type FileContextMenuAction } from "./FileContextMenu";
 import { FileList, type FileListEntry } from "./FileList";
@@ -26,7 +25,9 @@ export interface RemotePaneProps {
   store: StoreApi<SftpStoreState>;
   onTransfer: (remotePaths: string[], localPath: string) => void;
   onUpload: (localPaths: string[], remotePath: string) => void;
+  onMove?: (paths: string[], targetDirectory: string) => void;
   onEdit: (remotePath: string) => void;
+  onExtract: (remotePath: string) => void;
   onProperties: (remotePath: string) => void;
   onRename: (remotePath: string) => void;
   onDelete: (paths: string[]) => void;
@@ -39,6 +40,7 @@ export interface RemotePaneProps {
   isActive: boolean;
   onActivate: () => void;
   breadcrumbRef?: React.RefObject<PathBreadcrumbHandle | null>;
+  showType?: boolean;
 }
 
 interface RemoteContextMenuState {
@@ -74,7 +76,9 @@ export function RemotePane({
   store,
   onTransfer,
   onUpload,
+  onMove = () => {},
   onEdit,
+  onExtract,
   onProperties,
   onRename,
   onDelete,
@@ -86,7 +90,8 @@ export function RemotePane({
   canPaste = false,
   isActive,
   onActivate,
-  breadcrumbRef
+  breadcrumbRef,
+  showType = false
 }: RemotePaneProps) {
   const { t } = useSftpI18n();
   const host = useSftpUiHost();
@@ -217,61 +222,14 @@ export function RemotePane({
     [onUpload, remotePath]
   );
 
-  const handleInternalMove = useCallback(
-    async (paths: string[], targetDirectory: string) => {
-      if (!sftpSessionId) return;
-      const normalizedTarget = targetDirectory.replace(/\\/g, "/").replace(/\/+$/, "");
-      let failed = 0;
-      const moved: Array<{ from: string; to: string }> = [];
-      const progressId = toast.loading(t("Moving {current}/{total}")
-        .replace("{current}", "0")
-        .replace("{total}", String(paths.length)));
-
-      for (const [index, path] of paths.entries()) {
-        toast.loading(t("Moving {current}/{total}")
-          .replace("{current}", String(index + 1))
-          .replace("{total}", String(paths.length)), { id: progressId });
-        const normalizedSource = path.replace(/\\/g, "/").replace(/\/+$/, "");
-        if (normalizedSource === normalizedTarget) continue;
-        if (normalizedTarget.startsWith(`${normalizedSource}/`)) {
-          failed += 1;
-          store.getState().recordOperation(`sftpRename(oldPath: "${path}", target: "${targetDirectory}")`, "Cannot move a directory into itself", false, "Move");
-          continue;
-        }
-
-        const fileName = path.replace(/\\/g, "/").split("/").filter(Boolean).at(-1) ?? path;
-        const newPath = joinRemotePath(targetDirectory, fileName);
-        if (normalizedSource === newPath.replace(/\\/g, "/").replace(/\/+$/, "")) continue;
-
-        try {
-          await host.sftp.rename({ sftpSessionId, oldPath: path, newPath });
-          store.getState().recordOperation(`sftpRename(oldPath: "${path}", newPath: "${newPath}")`, t("Succeeded"), true, "Move", { type: "path-change", pane: "remote", changes: [{ from: path, to: newPath }] });
-          moved.push({ from: path, to: newPath });
-        } catch (error) {
-          failed += 1;
-          store.getState().recordOperation(`sftpRename(oldPath: "${path}", newPath: "${newPath}")`, error instanceof Error ? error.message : "Failed to move", false, "Move");
-        }
-      }
-
-      if (moved.length > 0) {
-        store.getState().setRemoteSelection(new Set(moved.map((item) => item.to)));
-        store.getState().setRemotePath(targetDirectory);
-        toast.success(t("Move completed"), { id: progressId });
-      } else if (failed > 0) {
-        toast.error(`${t("Failed to move")}: ${failed}`, { id: progressId });
-        await loadDirectory(remotePath);
-      } else {
-        toast.dismiss(progressId);
-      }
-      if (failed > 0 && moved.length > 0) toast.error(`${t("Failed to move")}: ${failed}`);
-    },
-    [host, loadDirectory, remotePath, sftpSessionId, store, t]
-  );
+  const handleInternalMove = useCallback((paths: string[], targetDirectory: string) => {
+    onMove(paths, targetDirectory);
+  }, [onMove]);
 
   // External drop: OS files dragged in → upload to current remote directory
   const handleExternalDrop = useCallback(
-    (localPaths: string[]) => {
-      onUpload(localPaths, remotePath);
+    (localPaths: string[], targetDirectory?: string) => {
+      onUpload(localPaths, targetDirectory ?? remotePath);
     },
     [onUpload, remotePath]
   );
@@ -303,6 +261,10 @@ export function RemotePane({
           action: () => onEdit(entry.path),
           disabled: entry.isDirectory
         },
+        ...(!entry.isDirectory && /\.(?:tar(?:\.(?:gz|bz2|xz|zst|lzma|lz4|lz|br))?|tgz|tbz2|txz|tzst|tlz|zip|gz|bz2|xz|zst|lzma|lz4|lz|br)$/i.test(entry.name) ? [{
+          label: t("Extract here"),
+          action: () => onExtract(entry.path),
+        }] : []),
         {
           label: t("Download"),
           action: () => onTransfer(selectedPaths, ""),
@@ -421,6 +383,7 @@ export function RemotePane({
         currentPath={remotePath}
         cursorIndex={remoteCursorIndex}
         sftpSessionId={sftpSessionId}
+        showType={showType}
       />
       <SftpStatusBar entries={filteredEntries} selection={remoteSelection} />
 

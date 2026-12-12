@@ -26,6 +26,8 @@ export interface AppShellProps {
   secondarySidebarContent: ReactNode;
   onCloseSecondarySidebar: () => void;
   onQuickConnect: () => void;
+  onOpenProjectLogs: () => void;
+  projectLogsOpen: boolean;
   onOpenSettings: () => void;
   onOpenPlugin: (pluginId: string, placement: "workspace.tab" | "workspace.secondarySidebar" | "workspace.panel", title: string) => void;
   onOpenWorkspaceTargets: (targets: WorkspaceLaunchTarget[], preset: WorkspacePreset) => Promise<void>;
@@ -39,6 +41,8 @@ export function AppShell({
   secondarySidebarContent,
   onCloseSecondarySidebar,
   onQuickConnect,
+  onOpenProjectLogs,
+  projectLogsOpen,
   onOpenSettings,
   onOpenPlugin,
   onOpenWorkspaceTargets,
@@ -137,6 +141,8 @@ export function AppShell({
           sidebarOpen={sidebarOpen}
           onToggleSidebar={() => setSidebarOpen((open) => !open)}
           onQuickConnect={onQuickConnect}
+          onOpenProjectLogs={onOpenProjectLogs}
+          projectLogsOpen={projectLogsOpen}
           onOpenSettings={onOpenSettings}
           onOpenPlugin={onOpenPlugin}
           onOpenWorkspaceTargets={onOpenWorkspaceTargets}

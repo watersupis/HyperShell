@@ -1,6 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
-import { isVersionMismatch, readVersionToken } from "../../../main/sftpIpc";
+import { createZipFromDirectory, isVersionMismatch, readVersionToken } from "../../../main/sftpIpc";
 
 describe("isVersionMismatch", () => {
   const base = { size: 100, modifiedAt: "2026-08-13T00:00:00.000Z" };
@@ -45,5 +48,22 @@ describe("readVersionToken", () => {
       size: null,
       modifiedAt: null,
     });
+  });
+});
+
+describe("createZipFromDirectory cancellation", () => {
+  it("rejects an already-cancelled backup before producing an archive", async () => {
+    const root = mkdtempSync(join(tmpdir(), "sftp-backup-cancel-"));
+    const sourceDir = join(root, "contents");
+    const zipPath = join(root, "backup.zip");
+    const controller = new AbortController();
+    controller.abort();
+
+    try {
+      await expect(createZipFromDirectory(sourceDir, zipPath, "deleted-items", controller.signal))
+        .rejects.toMatchObject({ name: "AbortError" });
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 });

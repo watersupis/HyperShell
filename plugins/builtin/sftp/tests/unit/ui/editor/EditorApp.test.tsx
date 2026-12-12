@@ -37,6 +37,7 @@ function installHypershell(overrides: Partial<Hypershell>): void {
     Modal: vi.fn(),
     ui: { ContextMenu: vi.fn() },
     i18n: { getLocale: () => "en", translate: (key: string) => key, subscribe: () => () => {} },
+    appearance: { getTheme: async () => ({ id: "default-dark", variant: "dark" }) },
     settings: {
       getPlugin: () => ({ sftpChunkConcurrency: 1 }),
       subscribe: () => () => {},
@@ -78,6 +79,41 @@ function ctrlKey(key: string) {
 }
 
 describe("EditorApp save-conflict handling", () => {
+  it("opens the file passed with the initial editor window context", async () => {
+    const sftpReadFile = vi.fn().mockResolvedValue({
+      content: "hello from remote",
+      encoding: "utf-8",
+      size: 18,
+      modifiedAt: "2026-08-13T00:00:00.000Z",
+    });
+    installHypershell({ sftpReadFile });
+
+    render(<EditorApp sftpSessionId="s1" host={editorHost} initialRemotePath="/r/README.md" />);
+
+    await waitFor(() => expect(sftpReadFile).toHaveBeenCalledWith({ sftpSessionId: "s1", path: "/r/README.md" }));
+    expect(await screen.findByTestId("editor-pane-stub")).toBeTruthy();
+  });
+
+  it("does not race duplicate reads when initial payload and open-file IPC target the same file", async () => {
+    let openFileListener: OpenFileListener | null = null;
+    const sftpReadFile = vi.fn().mockResolvedValue({
+      content: "hello",
+      encoding: "utf-8",
+      size: 5,
+      modifiedAt: "2026-08-13T00:00:00.000Z",
+    });
+    installHypershell({
+      sftpReadFile,
+      onEditorOpenFile: vi.fn((listener: OpenFileListener) => { openFileListener = listener; return () => {}; }),
+    });
+
+    render(<EditorApp sftpSessionId="s1" host={editorHost} initialRemotePath="/r/file.ts" />);
+    act(() => openFileListener?.({ pluginId: "sftp", windowKey: "s1", payload: { remotePath: "/r/file.ts" } }));
+
+    await waitFor(() => expect(sftpReadFile).toHaveBeenCalledTimes(1));
+    expect(await screen.findByTestId("editor-pane-stub")).toBeTruthy();
+  });
+
   it("I-1: a failed read leaves the tab read-only, shows the real error (not the binary notice), and blocks save", async () => {
     let openFileListener: OpenFileListener | null = null;
     const sftpWriteFile = vi.fn();

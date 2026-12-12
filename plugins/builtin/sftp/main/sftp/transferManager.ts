@@ -42,12 +42,27 @@ interface ManagedTransferJob extends TransferJob {
   batchId: string;
   connectionOptions: SftpConnectionOptions | null;
   chunkConcurrency: 1 | 2 | 4;
+  conflictResolution?: TransferConflictResolution;
+  conflictResolved?: boolean;
 }
 
 export interface TransferManagerOptions {
   maxConcurrent?: number;
   autoStart?: boolean;
   maxJobHistory?: number;
+}
+
+async function cleanupCancelledArtifacts(job: ManagedTransferJob, transport?: SftpTransportHandle): Promise<void> {
+  try {
+    if (job.type === "upload") {
+      await transport?.cleanupUploadArtifacts?.(job.remotePath);
+    } else {
+      rmSync(`${job.localPath}.part`, { force: true });
+    }
+  } catch {
+    // Cancellation should still settle even when the remote host refuses to
+    // remove a partial file; the original transfer error remains the outcome.
+  }
 }
 
 export interface TransferJobDetails {
@@ -62,6 +77,7 @@ export interface TransferJobDetails {
 }
 
 export interface TransferManager {
+  setMaxConcurrent(value: number): void;
   enqueue(
     sftpSessionId: string,
     transport: SftpTransportHandle,
@@ -106,20 +122,24 @@ class TransferSkippedError extends Error {
 export function createTransferManager(
   options: TransferManagerOptions = {}
 ): TransferManager {
-  const maxConcurrent = options.maxConcurrent ?? 3;
+  let maxConcurrent = Math.max(1, Math.floor(options.maxConcurrent ?? 3));
   const autoStart = options.autoStart ?? false;
   const maxJobHistory = options.maxJobHistory ?? 100;
   const jobs = new Map<string, ManagedTransferJob>();
   const transports = new Map<string, SftpTransportHandle>();
   const pendingConflicts = new Map<string, {
     type: "upload" | "download";
+    batchId: string;
     resolve: (resolution: TransferConflictResolution) => void;
     reject: (error: Error) => void;
   }>();
-  const conflictDefaults = new Map<"upload" | "download", TransferConflictResolution>();
+  // "Apply to all" is scoped to the current transfer batch. Keeping it
+  // globally would silently overwrite files in later, unrelated transfers.
+  const conflictDefaults = new Map<string, TransferConflictResolution>();
   const listeners = new Set<TransferEventListener>();
   const cancelledByUser = new Set<string>();
   const pausedByUser = new Set<string>();
+  const resumeRequestedByUser = new Set<string>();
   let activeCount = 0;
   let drainScheduled = false;
 
@@ -163,7 +183,7 @@ export function createTransferManager(
   }
 
   function snapshot(job: ManagedTransferJob): TransferJob {
-    const { sftpSessionId, abortController, isDirectory, batchId, chunkConcurrency, ...rest } = job;
+    const { sftpSessionId, abortController, isDirectory, batchId, chunkConcurrency, conflictResolution, ...rest } = job;
     return rest;
   }
 
@@ -186,7 +206,8 @@ export function createTransferManager(
 
     let attempt = 1;
     while (true) {
-      const candidate = join(baseDir, `${stem} (${attempt})${extension}`);
+      const copySuffix = attempt === 1 ? " - 副本" : ` - 副本 (${attempt})`;
+      const candidate = join(baseDir, `${stem}${copySuffix}${extension}`);
       if (!existsSync(candidate)) {
         return candidate;
       }
@@ -204,7 +225,8 @@ export function createTransferManager(
 
     let attempt = 1;
     while (true) {
-      const candidateName = `${stem} (${attempt})${extension}`;
+      const copySuffix = attempt === 1 ? " - 副本" : ` - 副本 (${attempt})`;
+      const candidateName = `${stem}${copySuffix}${extension}`;
       const candidate = baseDir === "/" ? `/${candidateName}` : `${baseDir}/${candidateName}`;
       if (!(await remotePathExists(transport, candidate))) {
         return candidate;
@@ -240,12 +262,25 @@ export function createTransferManager(
   async function resolveConflictForJob(
     job: ManagedTransferJob
   ): Promise<TransferConflictResolution> {
-    const preconfigured = conflictDefaults.get(job.type);
+    if (job.conflictResolved && job.conflictResolution) {
+      return job.conflictResolution;
+    }
+    if (job.conflictResolution) {
+      job.conflictResolved = true;
+      return job.conflictResolution;
+    }
+    const defaultKey = `${job.batchId}:${job.type}`;
+    const preconfigured = conflictDefaults.get(defaultKey);
     if (preconfigured) {
+      job.conflictResolution = preconfigured;
+      job.conflictResolved = true;
       return preconfigured;
     }
 
     job.status = "paused";
+    // A conflict prompt also uses the paused status, but it is not a
+    // user-paused transfer and must never be offered to the Resume action.
+    job.userInitiated = false;
     emit({
       kind: "transfer-progress",
       transferId: job.transferId,
@@ -261,13 +296,17 @@ export function createTransferManager(
       localPath: job.localPath
     });
 
-    return await new Promise<TransferConflictResolution>((resolve, reject) => {
+    const resolution = await new Promise<TransferConflictResolution>((resolve, reject) => {
       pendingConflicts.set(job.transferId, {
         type: job.type,
+        batchId: job.batchId,
         resolve,
         reject
       });
     });
+    job.conflictResolution = resolution;
+    job.conflictResolved = true;
+    return resolution;
   }
 
   function scheduleDrain(): void {
@@ -332,8 +371,9 @@ export function createTransferManager(
             status: "completed"
           });
         })
-        .catch((error: unknown) => {
+        .catch(async (error: unknown) => {
           if (cancelledByUser.has(nextJob.transferId)) {
+            await cleanupCancelledArtifacts(nextJob, transport);
             emitCancelledComplete(nextJob);
             return;
           }
@@ -401,7 +441,13 @@ export function createTransferManager(
         .finally(() => {
           pendingConflicts.delete(nextJob.transferId);
           cancelledByUser.delete(nextJob.transferId);
-          if (nextJob.status !== "paused") {
+          if (nextJob.status === "paused" && resumeRequestedByUser.delete(nextJob.transferId)) {
+            pausedByUser.delete(nextJob.transferId);
+            nextJob.status = "queued";
+            nextJob.speed = 0;
+            delete nextJob.error;
+            nextJob.userInitiated = false;
+          } else if (nextJob.status !== "paused") {
             pausedByUser.delete(nextJob.transferId);
           }
           nextJob.abortController = null;
@@ -448,8 +494,29 @@ export function createTransferManager(
     return scpBinaryAvailable;
   }
 
+  function commitDownloadedFile(tempPath: string, destinationPath: string): void {
+    if (!existsSync(destinationPath)) {
+      renameSync(tempPath, destinationPath);
+      return;
+    }
+
+    const backupPath = `${destinationPath}.hypershell-backup-${randomUUID()}`;
+    renameSync(destinationPath, backupPath);
+    try {
+      renameSync(tempPath, destinationPath);
+    } catch (error) {
+      renameSync(backupPath, destinationPath);
+      throw error;
+    }
+    rmSync(backupPath, { force: true });
+  }
+
   function canUseNativeScp(job: ManagedTransferJob): boolean {
     if (!job.connectionOptions) return false;
+    // SCP writes uploads straight to the destination. If it exits after the
+    // remote side created or partially wrote that file, a failed job leaves
+    // an artifact behind. SFTP upload uses a verified sibling temp + rename.
+    if (job.type === "upload") return false;
     if (!isScpAvailable()) return false;
     // Password-only auth can't work with SCP (no interactive prompt)
     if (
@@ -593,7 +660,22 @@ export function createTransferManager(
     throwIfCancelled(job);
 
     if (job.type === "upload") {
-      const localStat = statSync(job.localPath);
+      let localStat: ReturnType<typeof statSync>;
+      try {
+        localStat = statSync(job.localPath);
+      } catch (error) {
+        const hasOtherUploadForTarget = [...jobs.values()].some((candidate) =>
+          candidate.transferId !== job.transferId
+          && candidate.type === "upload"
+          && candidate.remotePath === job.remotePath
+          && candidate.status !== "completed"
+          && candidate.status !== "failed"
+        );
+        if (!hasOtherUploadForTarget && (error as NodeJS.ErrnoException).code === "ENOENT") {
+          await transport.cleanupUploadArtifacts?.(job.remotePath);
+        }
+        throw error;
+      }
       job.totalBytes = localStat.size;
 
       if (job.isDirectory) {
@@ -601,12 +683,12 @@ export function createTransferManager(
         throwIfCancelled(job);
         const childOps = collectLocalDirectoryOps(job.localPath, job.remotePath);
         if (childOps.length > 0) {
-          enqueue(job.sftpSessionId, transport, childOps, job.batchId, job.connectionOptions);
+          enqueue(job.sftpSessionId, transport, childOps, job.batchId, job.connectionOptions, job.chunkConcurrency);
         }
         return;
       }
 
-      if (await remotePathExists(transport, job.remotePath)) {
+      if (!job.conflictResolved && await remotePathExists(transport, job.remotePath)) {
         throwIfCancelled(job);
         const resolution = await resolveConflictForJob(job);
         if (resolution === "skip") {
@@ -656,6 +738,7 @@ export function createTransferManager(
       // longer leave a truncated file where the original was.
       await transport.upload(job.localPath, job.remotePath, {
         resumeOffset: job.bytesTransferred,
+        chunkConcurrency: job.chunkConcurrency,
         signal: job.abortController?.signal,
         onProgress: (bytesTransferred) => {
           job.bytesTransferred = bytesTransferred;
@@ -694,7 +777,7 @@ export function createTransferManager(
       return;
     }
 
-    if (existsSync(job.localPath)) {
+    if (!job.conflictResolved && existsSync(job.localPath)) {
       const resolution = await resolveConflictForJob(job);
       if (resolution === "skip") {
         throw new TransferSkippedError();
@@ -710,20 +793,28 @@ export function createTransferManager(
 
     if (canUseNativeScp(job)) {
       // Native SCP path — uses system OpenSSH with hardware AES-NI
-      await executeScpDownload(job, partPath);
-      job.bytesTransferred = job.totalBytes;
-      job.speed = 0;
-      emit({
-        kind: "transfer-progress",
-        transferId: job.transferId,
-        bytesTransferred: job.totalBytes,
-        totalBytes: job.totalBytes,
-        speed: 0,
-        status: "active"
-      });
-      try { rmSync(job.localPath, { force: true }); } catch { /* best effort */ }
-      renameSync(partPath, job.localPath);
-      return;
+      try {
+        await executeScpDownload(job, partPath);
+        job.bytesTransferred = job.totalBytes;
+        job.speed = 0;
+        emit({
+          kind: "transfer-progress",
+          transferId: job.transferId,
+          bytesTransferred: job.totalBytes,
+          totalBytes: job.totalBytes,
+          speed: 0,
+          status: "active"
+        });
+        commitDownloadedFile(partPath, job.localPath);
+        return;
+      } catch (error) {
+        if (job.abortController?.signal.aborted) throw error;
+        // SCP runs a second SSH client with separate auth/config. Fall back to
+        // the already authenticated SFTP session if that client fails.
+        rmSync(partPath, { force: true });
+        job.bytesTransferred = 0;
+        job.speed = 0;
+      }
     }
 
     // ssh2 stream fallback (password auth, resume, no scp binary)
@@ -812,11 +903,11 @@ export function createTransferManager(
           emitProgress();
           cleanup();
           try {
-            rmSync(job.localPath, { force: true });
-          } catch {
-            // Best effort; rename below will throw if destination cannot be replaced.
+            commitDownloadedFile(partPath, job.localPath);
+          } catch (error) {
+            reject(error);
+            return;
           }
-          renameSync(partPath, job.localPath);
           resolve();
         });
       });
@@ -856,6 +947,7 @@ export function createTransferManager(
       }
       const job: ManagedTransferJob = {
         transferId,
+        groupId: batchId,
         sftpSessionId,
         type: operation.type,
         localPath: operation.localPath,
@@ -868,7 +960,8 @@ export function createTransferManager(
         isDirectory: operation.isDirectory,
         batchId,
         connectionOptions,
-        chunkConcurrency: chunkConcurrency ?? 1
+        chunkConcurrency: chunkConcurrency ?? 1,
+        conflictResolution: operation.conflictResolution
       };
 
       jobs.set(transferId, job);
@@ -897,6 +990,7 @@ export function createTransferManager(
 
     const job: ManagedTransferJob = {
       transferId,
+      groupId: entry.batchId,
       sftpSessionId,
       type: entry.type,
       localPath: entry.localPath,
@@ -970,10 +1064,15 @@ export function createTransferManager(
     for (const target of finalTargets) {
       const targetId = target.transferId;
 
+      if (target.status === "completed" || target.status === "failed") {
+        continue;
+      }
+
       // For queued jobs that haven't started, emit directly since no promise will reject.
       if (target.status === "queued") {
         cancelledByUser.add(targetId);
         pausedByUser.delete(targetId);
+        resumeRequestedByUser.delete(targetId);
         target.status = "failed";
         target.error = "Cancelled by user";
         target.userInitiated = true;
@@ -984,6 +1083,7 @@ export function createTransferManager(
           status: "failed",
           error: target.error
         });
+        void cleanupCancelledArtifacts(target, transports.get(target.sftpSessionId));
         cancelledByUser.delete(targetId);
         continue;
       }
@@ -991,6 +1091,7 @@ export function createTransferManager(
       if (target.status === "paused") {
         cancelledByUser.add(targetId);
         pausedByUser.delete(targetId);
+        resumeRequestedByUser.delete(targetId);
         const pending = pendingConflicts.get(targetId);
         pendingConflicts.delete(targetId);
         pending?.reject(new Error("Cancelled by user"));
@@ -1004,6 +1105,8 @@ export function createTransferManager(
           status: "failed",
           error: target.error
         });
+        const transport = transports.get(target.sftpSessionId);
+        if (transport) void cleanupCancelledArtifacts(target, transport);
         cancelledByUser.delete(targetId);
         continue;
       }
@@ -1015,18 +1118,16 @@ export function createTransferManager(
         target.abortController?.abort();
       } catch {
         // Abort may fire after the job has already settled — ignore.
-        if (target.status !== "completed" && target.status !== "failed") {
-          target.status = "failed";
-          target.error = "Cancelled by user";
-          target.userInitiated = true;
-          emit({
-            kind: "transfer-complete",
-            sftpSessionId: target.sftpSessionId,
-            transferId: targetId,
-            status: "failed",
-            error: target.error
-          });
-        }
+        target.status = "failed";
+        target.error = "Cancelled by user";
+        target.userInitiated = true;
+        emit({
+          kind: "transfer-complete",
+          sftpSessionId: target.sftpSessionId,
+          transferId: targetId,
+          status: "failed",
+          error: target.error
+        });
       }
     }
 
@@ -1118,19 +1219,27 @@ export function createTransferManager(
       }
 
       resumedAny = true;
-      pausedByUser.delete(targetId);
-      target.status = "queued";
-      target.speed = 0;
-      delete target.error;
-      target.userInitiated = false;
-      emit({
-        kind: "transfer-progress",
-        transferId: targetId,
-        bytesTransferred: target.bytesTransferred,
-        totalBytes: target.totalBytes,
-        speed: target.speed,
-        status: "queued"
-      });
+      if (target.abortController) {
+        // pause() exposes the paused state immediately, but the aborted
+        // transport promise still needs to unwind. Deferring the requeue until
+        // its finally block prevents the late abort rejection from becoming a
+        // false transfer failure (or a second overlapping attempt).
+        resumeRequestedByUser.add(targetId);
+      } else {
+        pausedByUser.delete(targetId);
+        target.status = "queued";
+        target.speed = 0;
+        delete target.error;
+        target.userInitiated = false;
+        emit({
+          kind: "transfer-progress",
+          transferId: targetId,
+          bytesTransferred: target.bytesTransferred,
+          totalBytes: target.totalBytes,
+          speed: target.speed,
+          status: "queued"
+        });
+      }
     }
 
     if (!resumedAny && targetIsWaitingForConflict(job.transferId)) {
@@ -1157,7 +1266,7 @@ export function createTransferManager(
     }
 
     if (applyToAll) {
-      conflictDefaults.set(pending.type, resolution);
+      conflictDefaults.set(`${pending.batchId}:${pending.type}`, resolution);
     }
 
     pendingConflicts.delete(transferId);
@@ -1191,6 +1300,10 @@ export function createTransferManager(
   }
 
   return {
+    setMaxConcurrent: (value) => {
+      maxConcurrent = Math.max(1, Math.min(16, Math.floor(value)));
+      scheduleDrain();
+    },
     enqueue,
     enqueueResume,
     cancel,

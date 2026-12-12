@@ -10,6 +10,7 @@ import {
   sftpChmodRequestSchema,
   sftpDeleteRequestSchema,
   sftpDeleteWithBackupRequestSchema,
+  sftpDeleteWithBackupCancelRequestSchema,
   sftpDeleteWithBackupResponseSchema,
   sftpRestoreDeleteBackupRequestSchema,
   sftpOperationLogsListRequestSchema,
@@ -26,6 +27,7 @@ import {
   sftpReadFileResponseSchema,
   sftpRenameRequestSchema,
   sftpCopyRequestSchema,
+  sftpExtractArchiveRequestSchema,
   sftpStatRequestSchema,
   sftpTransferCancelRequestSchema,
   sftpTransferListResponseSchema,
@@ -56,6 +58,7 @@ import {
   type SftpChmodRequest,
   type SftpDeleteRequest,
   type SftpDeleteWithBackupRequest,
+  type SftpDeleteWithBackupCancelRequest,
   type SftpDeleteWithBackupResponse,
   type SftpRestoreDeleteBackupRequest,
   type SftpOperationLog,
@@ -68,6 +71,7 @@ import {
   type SftpReadFileResponse,
   type SftpRenameRequest,
   type SftpCopyRequest,
+  type SftpExtractArchiveRequest,
   type SftpStatRequest,
   type SftpTransferCancelRequest,
   type SftpTransferListResponse,
@@ -96,13 +100,15 @@ export interface SftpApi {
   sftpConnect(request: SftpConnectRequest): Promise<SftpConnectResponse>;
   sftpDisconnect(request: SftpDisconnectRequest): Promise<void>;
   sftpList(request: SftpListRequest): Promise<SftpListResponse>;
-  sftpStat(request: SftpStatRequest): Promise<SftpEntry>;
+  sftpStat(request: SftpStatRequest): Promise<SftpEntry | null>;
   sftpChmod(request: SftpChmodRequest): Promise<void>;
   sftpMkdir(request: SftpMkdirRequest): Promise<void>;
   sftpRename(request: SftpRenameRequest): Promise<void>;
   sftpCopy(request: SftpCopyRequest): Promise<void>;
+  sftpExtractArchive(request: SftpExtractArchiveRequest): Promise<void>;
   sftpDelete(request: SftpDeleteRequest): Promise<void>;
   sftpDeleteWithBackup(request: SftpDeleteWithBackupRequest): Promise<SftpDeleteWithBackupResponse>;
+  sftpDeleteWithBackupCancel(request: SftpDeleteWithBackupCancelRequest): Promise<void>;
   sftpRestoreDeleteBackup(request: SftpRestoreDeleteBackupRequest): Promise<TransferJob[]>;
   sftpOperationLogsList(request: { hostId: string }): Promise<SftpOperationLog[]>;
   sftpOperationLogAppend(request: { hostId: string; log: SftpOperationLog }): Promise<void>;
@@ -304,9 +310,10 @@ export function createSftpApi(
       }
       throw strict.error;
     },
-    async sftpStat(request: SftpStatRequest): Promise<SftpEntry> {
+    async sftpStat(request: SftpStatRequest): Promise<SftpEntry | null> {
       const parsed = sftpStatRequestSchema.parse(request);
       const result = await ipcRenderer.invoke(sftpIpcChannels.stat, parsed);
+      if (result === null) return null;
       const strict = sftpEntrySchema.safeParse(result);
       if (strict.success) {
         return strict.data;
@@ -335,6 +342,10 @@ export function createSftpApi(
       const parsed = sftpCopyRequestSchema.parse(request);
       await ipcRenderer.invoke(sftpIpcChannels.copy, parsed);
     },
+    async sftpExtractArchive(request: SftpExtractArchiveRequest): Promise<void> {
+      const parsed = sftpExtractArchiveRequestSchema.parse(request);
+      await ipcRenderer.invoke(sftpIpcChannels.extractArchive, parsed);
+    },
     async sftpDelete(request: SftpDeleteRequest): Promise<void> {
       const parsed = sftpDeleteRequestSchema.parse(request);
       await ipcRenderer.invoke(sftpIpcChannels.delete, parsed);
@@ -343,6 +354,10 @@ export function createSftpApi(
       const parsed = sftpDeleteWithBackupRequestSchema.parse(request);
       const result = await ipcRenderer.invoke(sftpIpcChannels.deleteWithBackup, parsed);
       return sftpDeleteWithBackupResponseSchema.parse(result);
+    },
+    async sftpDeleteWithBackupCancel(request: SftpDeleteWithBackupCancelRequest): Promise<void> {
+      const parsed = sftpDeleteWithBackupCancelRequestSchema.parse(request);
+      await ipcRenderer.invoke(sftpIpcChannels.deleteWithBackupCancel, parsed);
     },
     async sftpRestoreDeleteBackup(request: SftpRestoreDeleteBackupRequest): Promise<TransferJob[]> {
       const parsed = sftpRestoreDeleteBackupRequestSchema.parse(request);

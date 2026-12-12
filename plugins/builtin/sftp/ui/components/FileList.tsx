@@ -4,12 +4,13 @@ import { toast } from "sonner";
 
 import {
   formatFileSize,
+  getSftpEntryType,
   sortEntries,
   type SortColumn,
   type SortDirection
 } from "../utils/fileUtils";
 import { FileIcon } from "./FileIcon";
-import { useSftpI18n, useSftpUiHost } from "../hostServices";
+import { useSftpI18n, useSftpSetting, useSftpUiHost } from "../hostServices";
 import { extractDroppedPaths } from "../utils/droppedFilePaths";
 
 export interface FileListEntry {
@@ -18,6 +19,7 @@ export interface FileListEntry {
   size: number;
   modifiedAt: string;
   isDirectory: boolean;
+  entryType?: "symlink" | "fifo" | "socket" | "block-device" | "character-device";
   permissions?: number;
 }
 
@@ -37,7 +39,7 @@ export interface FileListProps {
   onSort: (column: SortColumn, direction: SortDirection) => void;
   onInternalDrop: (paths: string[], targetDirectory?: string) => void;
   onInternalMove: (paths: string[], targetDirectory: string) => void;
-  onExternalDrop: (localPaths: string[]) => void;
+  onExternalDrop: (localPaths: string[], targetDirectory?: string) => void;
   onContextMenu: (event: MouseEvent, entry?: FileListEntry) => void;
   onEdit?: (path: string) => void;
   onRenameEntry?: (path: string, newName: string) => Promise<void>;
@@ -45,6 +47,7 @@ export interface FileListProps {
   currentPath: string;
   cursorIndex: number;
   sftpSessionId?: string;
+  showType?: boolean;
 }
 
 const ROW_HEIGHT = 22;
@@ -57,6 +60,10 @@ function getPointerPosition(event: DragEvent): { x: number; y: number } {
     x: Number.isFinite(event.clientX) ? event.clientX : 0,
     y: Number.isFinite(event.clientY) ? event.clientY : 0
   };
+}
+
+function hasExternalFiles(dataTransfer: DataTransfer): boolean {
+  return Array.from(dataTransfer.types ?? []).includes("Files") || dataTransfer.files.length > 0;
 }
 
 function formatCompactDate(isoDate: string): string {
@@ -91,10 +98,12 @@ export function FileList({
   paneType,
   currentPath,
   cursorIndex,
-  sftpSessionId
+  sftpSessionId,
+  showType = false
 }: FileListProps) {
-  const { t } = useSftpI18n();
+  const { t, locale } = useSftpI18n();
   const host = useSftpUiHost();
+  const customFileTypeMappings = useSftpSetting<string>("fileTypeMappings") ?? "";
   const containerRef = useRef<HTMLDivElement | null>(null);
 
   const [dropActive, setDropActive] = useState(false);
@@ -105,12 +114,12 @@ export function FileList({
 
   // Resizable column widths
   const defaultColWidths = paneType === "remote"
-    ? { size: 50, modified: 120, perms: 42 }
-    : { size: 50, modified: 120, perms: 0 };
+    ? { type: 112, size: 76, modified: 142, perms: 54 }
+    : { type: 0, size: 68, modified: 128, perms: 0 };
   const [colWidths, setColWidths] = useState(defaultColWidths);
-  const resizingRef = useRef<{ col: "size" | "modified" | "perms"; startX: number; startW: number } | null>(null);
+  const resizingRef = useRef<{ col: "type" | "size" | "modified" | "perms"; startX: number; startW: number } | null>(null);
 
-  const handleResizeStart = useCallback((col: "size" | "modified" | "perms", event: MouseEvent) => {
+  const handleResizeStart = useCallback((col: "type" | "size" | "modified" | "perms", event: MouseEvent) => {
     event.preventDefault();
     event.stopPropagation();
     const startX = event.clientX;
@@ -393,7 +402,14 @@ export function FileList({
     event.preventDefault();
     setDropActive(true);
     const sourcePane = activeInternalDrag?.sourcePane ?? event.dataTransfer.getData("application/x-hypershell-source-pane");
-    if (sourcePane !== "local" && sourcePane !== "remote") return;
+    if (sourcePane !== "local" && sourcePane !== "remote") {
+      if (paneType === "remote" && hasExternalFiles(event.dataTransfer)) {
+        const { x, y } = getPointerPosition(event);
+        setDropTarget({ path: currentPath, operation: "Upload", x, y });
+        event.dataTransfer.dropEffect = "copy";
+      }
+      return;
+    }
 
     if (sourcePane === paneType) {
       setDropTarget(null);
@@ -429,21 +445,31 @@ export function FileList({
     }
 
     const files = extractDroppedPaths(host, event.dataTransfer);
-    if (files.length > 0) onExternalDrop(files);
+    if (files.length > 0) onExternalDrop(files, currentPath);
   };
 
   const handleRowDrop = (event: DragEvent<HTMLTableRowElement>, entry: FileListEntry) => {
     const drag = activeInternalDrag;
     const internalPaths = event.dataTransfer.getData("application/x-sftp-paths");
     const sourcePane = drag?.sourcePane ?? event.dataTransfer.getData("application/x-hypershell-source-pane");
-    if ((sourcePane !== "local" && sourcePane !== "remote") || (!drag && !internalPaths)) return;
+    if ((sourcePane !== "local" && sourcePane !== "remote") || (!drag && !internalPaths)) {
+      if (paneType === "remote" && hasExternalFiles(event.dataTransfer)) {
+        event.preventDefault();
+        event.stopPropagation();
+        const files = extractDroppedPaths(host, event.dataTransfer);
+        if (files.length > 0) onExternalDrop(files, entry.isDirectory ? entry.path : currentPath);
+        setDropTarget(null);
+      }
+      return;
+    }
 
     event.preventDefault();
     event.stopPropagation();
     const paths = drag?.paths ?? JSON.parse(internalPaths) as string[];
-    if (entry.isDirectory) {
-      if (sourcePane === paneType) onInternalMove(paths, entry.path);
-      else onInternalDrop(paths, entry.path);
+    if (sourcePane !== paneType) {
+      onInternalDrop(paths, entry.isDirectory ? entry.path : currentPath);
+    } else if (entry.isDirectory) {
+      onInternalMove(paths, entry.path);
     }
     activeInternalDrag = null;
     setDropTarget(null);
@@ -451,13 +477,28 @@ export function FileList({
 
   const handleRowDragOver = (event: DragEvent<HTMLTableRowElement>, entry: FileListEntry) => {
     const sourcePane = activeInternalDrag?.sourcePane ?? event.dataTransfer.getData("application/x-hypershell-source-pane");
-    if (sourcePane !== "local" && sourcePane !== "remote") return;
+    if (sourcePane !== "local" && sourcePane !== "remote") {
+      if (paneType !== "remote" || !hasExternalFiles(event.dataTransfer)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      const { x, y } = getPointerPosition(event);
+      setDropTarget({ path: entry.isDirectory ? entry.path : currentPath, operation: "Upload", x, y });
+      event.dataTransfer.dropEffect = "copy";
+      return;
+    }
 
     event.preventDefault();
     event.stopPropagation();
     if (!entry.isDirectory) {
-      setDropTarget(null);
-      event.dataTransfer.dropEffect = "none";
+      if (sourcePane !== paneType) {
+        const operation = paneType === "remote" ? "Upload" : "Download";
+        const { x, y } = getPointerPosition(event);
+        setDropTarget({ path: currentPath, operation, x, y });
+        event.dataTransfer.dropEffect = "copy";
+      } else {
+        setDropTarget(null);
+        event.dataTransfer.dropEffect = "none";
+      }
       return;
     }
 
@@ -480,7 +521,7 @@ export function FileList({
     return sortBy.direction === "asc" ? " ▲" : " ▼";
   };
 
-  const resizeHandle = (col: "size" | "modified" | "perms") => (
+  const resizeHandle = (col: "type" | "size" | "modified" | "perms") => (
     <span
       role="separator"
       aria-orientation="vertical"
@@ -534,6 +575,7 @@ export function FileList({
 	        <table className="w-full table-fixed border-collapse text-[12px]" style={{ height: "auto" }}>
           <colgroup>
             <col />
+            {showType && <col style={{ width: colWidths.type }} />}
             <col style={{ width: colWidths.size }} />
             <col style={{ width: colWidths.modified }} />
             {paneType === "remote" && <col style={{ width: colWidths.perms }} />}
@@ -546,6 +588,12 @@ export function FileList({
               >
                 {t("Name")}{renderSortIndicator("name")}
               </th>
+              {showType && (
+                <th className="relative px-1.5 text-left font-medium">
+                  {t("Type")}
+                  {resizeHandle("type")}
+                </th>
+              )}
               <th
                 className="relative cursor-pointer px-1.5 text-right font-medium"
                 onClick={() => handleHeaderClick("size")}
@@ -575,7 +623,7 @@ export function FileList({
 	            {sortedEntries.length === 0 ? (
 	              <tr>
 	                <td
-	                  colSpan={paneType === "remote" ? 4 : 3}
+	                  colSpan={(paneType === "remote" ? 4 : 3) + (showType ? 1 : 0)}
 	                  className="px-1.5 py-6 text-center text-[11px] text-text-muted"
 	                >
 	                  {t("No files or folders")}
@@ -585,7 +633,7 @@ export function FileList({
 	              <>
 	                {paddingTop > 0 && (
 	                  <tr aria-hidden="true">
-	                    <td colSpan={paneType === "remote" ? 4 : 3} style={{ height: paddingTop, padding: 0, border: 0, lineHeight: 0 }} />
+	                    <td colSpan={(paneType === "remote" ? 4 : 3) + (showType ? 1 : 0)} style={{ height: paddingTop, padding: 0, border: 0, lineHeight: 0 }} />
 	                  </tr>
 	                )}
 	                {virtualRows.map((virtualRow) => {
@@ -615,7 +663,7 @@ export function FileList({
 	                    }
 	                    onContextMenu(event, entry);
 	                  }}
-	                  draggable={selection.has(entry.path)}
+                  draggable
 	                  onDragStart={(event) => handleDragStart(event, entry)}
                   onDragEnd={handleDragEnd}
 	                  onDragOver={(event) => handleRowDragOver(event, entry)}
@@ -631,6 +679,10 @@ export function FileList({
                         <input
                           ref={renameInputRef}
                           aria-label={t("Rename")}
+                          spellCheck={false}
+                          autoCorrect="off"
+                          autoCapitalize="off"
+                          autoComplete="off"
                           className="min-w-0 flex-1 rounded-sm border border-accent bg-base-900 px-1 text-[12px] text-text-primary outline-none"
                           value={renameValue}
                           onChange={(event) => setRenameValue(event.target.value)}
@@ -653,6 +705,14 @@ export function FileList({
                       )}
 	                    </div>
 	                  </td>
+                  {showType && (
+                    <td className="overflow-hidden whitespace-nowrap px-1.5 text-[11px] text-text-secondary" title={t(getSftpEntryType(entry, customFileTypeMappings, locale))}>
+                      <span className="inline-flex max-w-full items-center gap-1.5 truncate">
+                        <span className={`size-1.5 shrink-0 rounded-full ${entry.isDirectory ? "bg-sky-400" : entry.entryType === "symlink" ? "bg-violet-400" : (entry.permissions ?? 0) & 0o111 ? "bg-amber-400" : "bg-text-muted/70"}`} />
+                        <span className="truncate">{t(getSftpEntryType(entry, customFileTypeMappings, locale))}</span>
+                      </span>
+                    </td>
+                  )}
 	                  <td className="overflow-hidden whitespace-nowrap px-1.5 text-right text-[11px] text-text-secondary">
 	                    {entry.isDirectory ? "—" : formatFileSize(entry.size)}
 	                  </td>
@@ -669,7 +729,7 @@ export function FileList({
 	                })}
 	                {paddingBottom > 0 && (
 	                  <tr aria-hidden="true">
-	                    <td colSpan={paneType === "remote" ? 4 : 3} style={{ height: paddingBottom, padding: 0, border: 0, lineHeight: 0 }} />
+	                    <td colSpan={(paneType === "remote" ? 4 : 3) + (showType ? 1 : 0)} style={{ height: paddingBottom, padding: 0, border: 0, lineHeight: 0 }} />
 	                  </tr>
 	                )}
 	              </>

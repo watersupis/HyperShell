@@ -5,9 +5,10 @@ import type { StoreApi } from "zustand/vanilla";
 interface EditorTabBarProps {
   store: StoreApi<EditorState>;
   onCloseTab: (tabId: string) => void;
+  t: (key: string) => string;
 }
 
-export function EditorTabBar({ store, onCloseTab }: EditorTabBarProps) {
+export function EditorTabBar({ store, onCloseTab, t }: EditorTabBarProps) {
   const tabs = useStore(store, (s) => s.tabs);
   const activeTabId = useStore(store, (s) => s.activeTabId);
   const setActiveTab = useStore(store, (s) => s.setActiveTab);
@@ -15,34 +16,33 @@ export function EditorTabBar({ store, onCloseTab }: EditorTabBarProps) {
   return (
     <div className="flex items-center overflow-x-auto border-b border-base-700 bg-base-800">
       {tabs.map((tab) => (
-        <button
+        <div
           key={tab.id}
-          type="button"
-          className={`group flex items-center gap-2 border-r border-base-700 px-3 py-2 text-sm transition-colors ${
+          className={`group flex items-center border-r border-base-700 transition-colors ${
             tab.id === activeTabId
               ? "bg-base-900 text-text-primary"
               : "text-text-secondary hover:bg-base-700/50 hover:text-text-primary"
           }`}
-          onClick={() => setActiveTab(tab.id)}
         >
-          <span className="max-w-[160px] truncate font-mono text-xs">
-            {tab.fileName}
-          </span>
+          <button type="button" className="flex min-w-0 items-center gap-2 px-3 py-2 text-sm" onClick={() => setActiveTab(tab.id)}>
+            <span className="max-w-[160px] truncate font-mono text-xs">{tab.fileName}</span>
+          </button>
           {tab.dirty && (
-            <span className="h-2 w-2 rounded-full bg-yellow-400" title="Modified" />
+            <span className="h-2 w-2 rounded-full bg-yellow-400" title={t("Modified")} />
           )}
           <button
             type="button"
-            className="ml-1 opacity-0 group-hover:opacity-100 hover:text-red-400"
+            aria-label={`${t("Close")} ${tab.fileName}`}
+            className="mr-2 rounded px-1 opacity-0 group-hover:opacity-100 hover:bg-base-700 hover:text-red-400 focus:opacity-100"
             onClick={(e) => {
               e.stopPropagation();
               onCloseTab(tab.id);
             }}
-            title="Close"
+            title={t("Close")}
           >
             &times;
           </button>
-        </button>
+        </div>
       ))}
     </div>
   );

@@ -4,13 +4,14 @@ import type { StoreApi } from "zustand/vanilla";
 
 interface EditorStatusBarProps {
   store: StoreApi<EditorState>;
+  t: (key: string) => string;
 }
 
 function selectActiveTab(s: EditorState): EditorTab | undefined {
   return s.tabs.find((t) => t.id === s.activeTabId);
 }
 
-export function EditorStatusBar({ store }: EditorStatusBarProps) {
+export function EditorStatusBar({ store, t }: EditorStatusBarProps) {
   const activeTab = useStore(store, selectActiveTab);
   const settings = useStore(store, (s) => s.settings);
   const sessionDisconnected = useStore(store, (s) => s.sessionDisconnected);
@@ -20,15 +21,15 @@ export function EditorStatusBar({ store }: EditorStatusBarProps) {
   return (
     <div className="flex items-center justify-between border-t border-base-700 bg-base-800 px-3 py-1 text-xs text-text-secondary">
       <div className="flex items-center gap-4">
-        <span>Ln {activeTab.cursorLine}, Col {activeTab.cursorCol}</span>
+        <span>{t("Ln {line}, Col {column}").replace("{line}", String(activeTab.cursorLine)).replace("{column}", String(activeTab.cursorCol))}</span>
         <span>UTF-8</span>
         <span>{activeTab.language}</span>
-        <span>{settings.indentWithTabs ? "Tabs" : "Spaces"}: {settings.indentSize}</span>
+        <span>{t(settings.indentWithTabs ? "Tabs" : "Spaces")}: {settings.indentSize}</span>
         <span>LF</span>
       </div>
       <div className="flex items-center gap-3">
         {sessionDisconnected && (
-          <span className="font-medium text-red-400">Disconnected</span>
+          <span className="font-medium text-red-400">{t("Disconnected")}</span>
         )}
         {activeTab.remotePath && (
           <span className="max-w-[300px] truncate" title={activeTab.remotePath}>

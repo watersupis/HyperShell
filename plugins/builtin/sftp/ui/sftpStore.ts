@@ -178,13 +178,17 @@ export function createSftpStore(sftpSessionId: string, initialRemotePath = "/", 
       })),
 
     registerUndo: (action) =>
-      set((state) => ({ undoActions: [...state.undoActions, action].slice(-50) })),
+      set((state) => ({
+        // A tab can be remounted while its session store survives. Replace by
+        // operation ID so the latest handler wins without stacking duplicate undo.
+        undoActions: [...state.undoActions.filter((item) => item.id !== action.id), action].slice(-50)
+      })),
 
     peekUndo: () => get().undoActions.at(-1),
     removeUndo: (id) =>
       set((state) => ({ undoActions: state.undoActions.filter((action) => action.id !== id) })),
 
-    clearOperationLogs: () => set({ operationLogs: [] }),
+    clearOperationLogs: () => set({ operationLogs: [], undoActions: [] }),
     setOperationLogs: (operationLogs) => set({ operationLogs }),
 
     setActivePane: (pane) => set({ activePane: pane }),

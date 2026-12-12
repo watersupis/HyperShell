@@ -44,7 +44,7 @@ export class EditorWindowManager {
 
     const window = createEditorWindow({
       pluginId: request.pluginId,
-      pluginContext: request.context,
+      pluginContext: { ...request.context, initialPayload: request.payload },
       parentWindow: this.parentWindow,
       rendererUrl: this.rendererUrl,
     });

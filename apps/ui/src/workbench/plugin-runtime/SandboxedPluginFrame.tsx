@@ -9,6 +9,7 @@ import { isPluginWorkspaceTab } from "./internalPluginRegistry";
 import { layoutStore, resolveTabTitle } from "../editor-area/layoutStore";
 import type { PluginSidebarHeaderControl } from "@hypershell/plugin-api";
 import { useSecondarySidebarLayoutStore } from "../secondary-sidebar/secondarySidebarStore";
+import { appendProjectLog, type ProjectLogLevel } from "../logs/projectLogStore";
 
 type PluginRuntimePackage = {
   manifest: { id: string; name: string; version: string; description: string; apiVersion: string; entrypoint: string; permissions: string[]; contributions: string[]; ui?: { placement?: "workspace.tab" | "workspace.secondarySidebar" | "workspace.panel"; slots?: string[]; hostContextMenu?: boolean } };
@@ -61,7 +62,11 @@ export function SandboxedPluginFrame({ pluginId, hostId, surface, sessionTargets
       const message = event.data as Record<string, unknown>;
       if (message.pluginId !== pluginId || typeof message.type !== "string") return;
 
-      if (message.type === "sidebar.header.register" && surface === pluginUiSlots.secondarySidebar) {
+      if (message.type === "project.log") {
+        if ((message.level === "debug" || message.level === "info" || message.level === "warn" || message.level === "error") && typeof message.message === "string") {
+          appendProjectLog(message.level as ProjectLogLevel, `plugin:${pluginId}`, message.message);
+        }
+      } else if (message.type === "sidebar.header.register" && surface === pluginUiSlots.secondarySidebar) {
         if (typeof message.registrationId !== "string" || !Array.isArray(message.controls) || message.controls.length > 8) return;
         const controls: PluginSidebarHeaderControl[] = [];
         const controlIds = new Set<string>();

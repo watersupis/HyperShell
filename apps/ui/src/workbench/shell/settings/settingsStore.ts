@@ -227,6 +227,11 @@ async function persistSettings(settings: AppSettings): Promise<void> {
   }
 }
 
+function syncAppMenuLocale(locale: AppSettings["locale"]): void {
+  if (!hasShell()) return;
+  void getShell().setAppMenuLocale(locale).catch(() => {});
+}
+
 export const settingsStore = createStore<SettingsState>()((set, get) => ({
   settings: DEFAULT_APP_SETTINGS,
   loaded: false,
@@ -272,6 +277,7 @@ export const settingsStore = createStore<SettingsState>()((set, get) => ({
             );
             set({ settings: merged, loaded: true });
             setLocale(merged.locale);
+            syncAppMenuLocale(merged.locale);
             return;
           } catch {
             // JSON parse failed — fall through to defaults
@@ -282,6 +288,7 @@ export const settingsStore = createStore<SettingsState>()((set, get) => ({
       }
       set({ loaded: true });
       setLocale(get().settings.locale);
+      syncAppMenuLocale(get().settings.locale);
     })().finally(() => {
       settingsLoadPromise = null;
     });
@@ -417,6 +424,7 @@ export const settingsStore = createStore<SettingsState>()((set, get) => ({
     const next: AppSettings = { ...get().settings, locale };
     set({ settings: next });
     setLocale(locale);
+    syncAppMenuLocale(locale);
     try {
       await persistSettings(next);
     } catch {

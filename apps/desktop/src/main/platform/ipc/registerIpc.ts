@@ -49,6 +49,7 @@ import {
 } from "../security/hostPasswordStore";
 import { getOrCreateDatabase } from "../storage/database";
 import { registerSettingsIpc } from "./settingsIpc";
+import { createAppMenu } from "../../windows/menu/createAppMenu";
 import { registerWorkspaceIpc } from "./workspaceIpc";
 import { registerOpIpc } from "./opIpc";
 import { registerExternalPluginsIpc } from "./externalPluginsIpc";
@@ -58,6 +59,7 @@ import { internalPluginCatalog } from "../../plugin-runtime/internalPluginCatalo
 import { activateEnabledPlugins } from "../../plugin-runtime/pluginHost";
 import { createBuiltinPluginModules } from "@hypershell/builtin-runtime";
 import { createSessionLogger, registerLoggingIpc } from "./loggingIpc";
+import { registerProjectLogsIpc } from "./projectLogsIpc";
 import type { SessionOutputObserver } from "@hypershell/session-core";
 import { registerBackupIpc } from "./backupIpc";
 import { registerSessionRecoveryIpc } from "./sessionRecoveryIpc";
@@ -82,7 +84,7 @@ import {
 import { registerFsIpc } from "./fsIpc";
 import { registerEditorIpc } from "./editorIpc";
 import { editorWindowManager } from "../../windows/editorWindowManager";
-import { createGroupsRepository, createGroupsRepositoryFromDatabase } from "@hypershell/db";
+import { createGroupsRepository, createGroupsRepositoryFromDatabase, openDatabase } from "@hypershell/db";
 import type { SqliteDatabase, HostRecord as DbHostRecord } from "@hypershell/db";
 import type {
   SessionManager,
@@ -160,6 +162,7 @@ const registeredChannels = [
   ipcChannels.backup.list,
   ipcChannels.backup.showOpenDialog,
   ipcChannels.app.setTheme,
+  ipcChannels.app.setMenuLocale,
   ipcChannels.update.check,
   ipcChannels.update.download,
   ipcChannels.update.install,
@@ -223,6 +226,7 @@ export interface RegisterIpcOptions {
   emitPluginEvent?: (channel: string, event: unknown) => void;
   emitHostStatusEvent?: (event: unknown) => void;
   emitUpdateState?: (state: unknown) => void;
+  emitProjectLog?: (entry: unknown) => void;
   sessionManager?: SessionManager;
   db?: SqliteDatabase;
   resolveHostProfile?: (profileId: string) => Promise<{ hostname: string; username?: string; port?: number; identityFile?: string; password?: string; proxyJump?: string; keepAliveSeconds?: number } | null>;
@@ -491,6 +495,15 @@ function collectHostConnectionInfo(
         INSERT INTO app_settings (key, value) VALUES (?, ?)
         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = CURRENT_TIMESTAMP
       `).run(`host.connection-info:${hostId}`, JSON.stringify(info));
+      console.info("[ssh] connection algorithms collected", {
+        hostId,
+        keyExchange: info.keyExchange,
+        hostKey: info.hostKey,
+        cipherClientToServer: info.cipherClientToServer,
+        cipherServerToClient: info.cipherServerToClient,
+        macClientToServer: info.macClientToServer,
+        macServerToClient: info.macServerToClient,
+      });
     }).catch((error) => console.warn("[hypershell] Failed to save SSH host information", error));
   }, 8_000);
 }
@@ -804,6 +817,13 @@ export function registerIpc(
     getDatabase: requireDb,
   }, path.join(app.getPath("userData"), "plugins"));
   registerLoggingIpc(ipcMain, sessionLogger);
+  const projectLogsDatabase = getDb() ?? openDatabase();
+  const cleanupProjectLogsIpc = registerProjectLogsIpc(
+    ipcMain,
+    projectLogsDatabase,
+    process.env.VITEST === "true" ? undefined : (entry) => options.emitProjectLog?.(entry),
+    process.env.VITEST !== "true",
+  );
   registerBackupIpc(ipcMain);
   registerSessionRecoveryIpc(ipcMain, requireDb);
   ipcMain.handle(ipcChannels.app.setTheme, (event: IpcMainInvokeEvent, theme: string) => {
@@ -819,6 +839,10 @@ export function registerIpc(
     } catch {
       // setTitleBarOverlay may not be available on all platforms
     }
+  });
+  ipcMain.handle(ipcChannels.app.setMenuLocale, (_event: IpcMainInvokeEvent, locale: unknown) => {
+    if (locale !== "en" && locale !== "zh-CN") return;
+    createAppMenu(locale);
   });
 
   setUpdateStateEmitter((state) => {
@@ -846,6 +870,8 @@ export function registerIpc(
     unsubscribeHostStatusEvents();
     hostStatusService.stop();
     sessionLogger.stopAll();
+    cleanupProjectLogsIpc();
+    if (projectLogsDatabase !== getDb()) projectLogsDatabase.close();
     disposePlugins();
     cleanupFsIpc();
     cleanupEditorIpc();

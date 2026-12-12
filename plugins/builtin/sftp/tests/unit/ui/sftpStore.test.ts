@@ -118,6 +118,16 @@ describe("sftpStore", () => {
     expect(store.getState().undoActions).toEqual([second]);
     expect(store.getState().peekUndo()).toBe(second);
   });
+  it("replaces an undo handler with the same operation ID instead of duplicating it", () => {
+    const store = createSftpStore("sftp-1");
+    const oldHandler = { id: "operation-1", operation: "Move", undo: async () => {} };
+    const currentHandler = { id: "operation-1", operation: "Move", undo: async () => {} };
+
+    store.getState().registerUndo(oldHandler);
+    store.getState().registerUndo(currentHandler);
+
+    expect(store.getState().undoActions).toEqual([currentHandler]);
+  });
   it("records and clears operation logs", () => {
     const store = createSftpStore("sftp-1");
 
@@ -133,6 +143,14 @@ describe("sftpStore", () => {
 
     store.getState().clearOperationLogs();
     expect(store.getState().operationLogs).toEqual([]);
+  });
+  it("clears in-memory undo actions with the operation history", () => {
+    const store = createSftpStore("sftp-1");
+    store.getState().registerUndo({ id: "undo-1", operation: "Move", undo: async () => {} });
+
+    store.getState().clearOperationLogs();
+
+    expect(store.getState().undoActions).toEqual([]);
   });
 
   it("keeps all operation logs until explicitly cleared", () => {

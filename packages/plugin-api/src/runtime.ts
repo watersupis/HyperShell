@@ -39,6 +39,12 @@ export interface PluginRegistrationApi {
   registerView(view: PluginView): Disposable;
   registerSecondarySidebarHeader(contribution: { controls: PluginSidebarHeaderControl[]; onAction(id: string, value?: string): void }): Disposable;
 }
+export interface PluginLogger {
+  debug(...values: unknown[]): void;
+  info(...values: unknown[]): void;
+  warn(...values: unknown[]): void;
+  error(...values: unknown[]): void;
+}
 export interface PluginHostApi {
   hosts: { list(): Promise<Array<{ id: string; name: string; platform?: string }>> };
   storage: {
@@ -66,6 +72,7 @@ export interface PluginContext {
   launchContext?: { hostId?: string; surface?: PluginUiPlacement | "workspace.header"; sessionTargets?: Array<{ id: string; name: string }> };
   registrations: PluginRegistrationApi;
   host: PluginHostApi;
+  logger: PluginLogger;
 }
 
 export function assertPluginPermission(context: Pick<PluginContext, "manifest" | "grantedPermissions">, permission: PluginPermission): void {

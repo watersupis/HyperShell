@@ -8,13 +8,14 @@ interface EditorToolbarProps {
   onSave: () => void;
   saving: boolean;
   disabled: boolean;
+  t: (key: string) => string;
 }
 
 function selectActiveTab(s: EditorState): EditorTab | undefined {
   return s.tabs.find((t) => t.id === s.activeTabId);
 }
 
-export function EditorToolbar({ store, onSave, saving, disabled }: EditorToolbarProps) {
+export function EditorToolbar({ store, onSave, saving, disabled, t }: EditorToolbarProps) {
   const settings = useStore(store, (s) => s.settings);
   const updateSettings = useStore(store, (s) => s.updateSettings);
   const activeTab = useStore(store, selectActiveTab);
@@ -31,13 +32,13 @@ export function EditorToolbar({ store, onSave, saving, disabled }: EditorToolbar
               : "text-text-secondary hover:text-text-primary"
           }`}
           onClick={() => updateSettings({ wordWrap: !settings.wordWrap })}
-          title="Toggle word wrap"
+          title={t("Toggle word wrap")}
         >
-          Wrap
+          {t("Wrap")}
         </button>
 
         <div className="flex items-center gap-1 text-xs text-text-secondary">
-          <span>Indent:</span>
+          <span>{t("Indent:")}</span>
           <select
             className="rounded border border-base-600 bg-base-700 px-1.5 py-0.5 text-xs text-text-primary"
             value={settings.indentSize}
@@ -50,7 +51,7 @@ export function EditorToolbar({ store, onSave, saving, disabled }: EditorToolbar
         </div>
 
         <div className="flex items-center gap-1 text-xs text-text-secondary">
-          <span>Font:</span>
+          <span>{t("Font:")}</span>
           <button
             type="button"
             className="rounded border border-base-600 px-1.5 py-0.5 text-xs hover:bg-base-700"
@@ -79,7 +80,7 @@ export function EditorToolbar({ store, onSave, saving, disabled }: EditorToolbar
           disabled={!canSave}
           className="rounded bg-accent px-3 py-1 text-xs font-medium text-white hover:bg-accent/80 disabled:opacity-40"
         >
-          {saving ? "Saving..." : "Save"}
+          {saving ? t("Saving...") : t("Save")}
         </button>
       </div>
     </div>

@@ -1,5 +1,30 @@
 import { z } from "zod";
 
+export const projectLogLevelSchema = z.enum(["debug", "info", "warn", "error"]);
+export const projectLogEntrySchema = z.object({
+  id: z.string().min(1),
+  timestamp: z.number().int().nonnegative(),
+  level: projectLogLevelSchema,
+  source: z.string().min(1).max(120),
+  message: z.string().max(8000),
+});
+export const projectLogAppendRequestSchema = z.object({
+  id: z.string().min(1).max(100).optional(),
+  timestamp: z.number().int().nonnegative().optional(),
+  level: projectLogLevelSchema,
+  source: z.string().min(1).max(120),
+  message: z.string().max(8000),
+});
+export const projectLogListRequestSchema = z.object({
+  limit: z.number().int().min(1).max(5000).default(1000),
+  level: projectLogLevelSchema.optional(),
+});
+export const projectLogClearRequestSchema = z.object({}).optional();
+export type ProjectLogLevel = z.infer<typeof projectLogLevelSchema>;
+export type ProjectLogEntry = z.infer<typeof projectLogEntrySchema>;
+export type ProjectLogAppendRequest = z.infer<typeof projectLogAppendRequestSchema>;
+export type ProjectLogListRequest = z.input<typeof projectLogListRequestSchema>;
+
 // Valid environment variable name: leading letter/underscore, then alphanumerics/underscores.
 // Shared by the host form, the host env-var repository, and the SSH PTY transport.
 export const ENV_VAR_NAME_REGEX = /^[A-Za-z_][A-Za-z0-9_]*$/;
@@ -1145,7 +1170,7 @@ export const fsPathRequestSchema = z.object({ path: z.string() });
 export type FsPathRequest = z.infer<typeof fsPathRequestSchema>;
 
 export const fsOpenTerminalDirectoryRequestSchema = z.object({
-  kind: z.enum(["logs", "recordings"]),
+  kind: z.enum(["logs", "recordings", "sftp-delete-backups"]),
   path: z.string().optional(),
 });
 export type FsOpenTerminalDirectoryRequest = z.infer<typeof fsOpenTerminalDirectoryRequestSchema>;

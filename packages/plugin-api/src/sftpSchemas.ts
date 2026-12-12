@@ -7,6 +7,7 @@ export const sftpEntrySchema = z.object({
   size: z.number(),
   modifiedAt: z.string(),
   isDirectory: z.boolean(),
+  entryType: z.enum(["symlink", "fifo", "socket", "block-device", "character-device"]).optional(),
   permissions: z.number(),
   owner: z.number(),
   group: z.number()
@@ -97,9 +98,17 @@ export type SftpRenameRequest = z.infer<typeof sftpRenameRequestSchema>;
 export const sftpCopyRequestSchema = z.object({
   sftpSessionId: z.string(),
   paths: z.array(z.string()).min(1),
-  targetDirectory: z.string()
+  targetDirectory: z.string(),
+  targetNames: z.array(z.string()).optional()
 });
 export type SftpCopyRequest = z.infer<typeof sftpCopyRequestSchema>;
+
+export const sftpExtractArchiveRequestSchema = z.object({
+  sftpSessionId: z.string().min(1),
+  archivePath: z.string().min(1),
+  destinationPath: z.string().min(1).optional(),
+}).strict();
+export type SftpExtractArchiveRequest = z.infer<typeof sftpExtractArchiveRequestSchema>;
 
 export const sftpDeleteRequestSchema = z.object({
   sftpSessionId: z.string(),
@@ -110,16 +119,21 @@ export type SftpDeleteRequest = z.infer<typeof sftpDeleteRequestSchema>;
 
 export const sftpDeleteWithBackupRequestSchema = z.object({
   sftpSessionId: z.string(),
+  operationId: z.string().uuid().optional(),
   paths: z.array(z.string()).min(1)
 });
 export type SftpDeleteWithBackupRequest = z.infer<typeof sftpDeleteWithBackupRequestSchema>;
+
+export const sftpDeleteWithBackupCancelRequestSchema = z.object({ operationId: z.string().uuid() });
+export type SftpDeleteWithBackupCancelRequest = z.infer<typeof sftpDeleteWithBackupCancelRequestSchema>;
 
 export const sftpDeleteWithBackupResponseSchema = z.object({
   backupId: z.string(),
   archivePath: z.string(),
   expiresAt: z.number(),
   deletedPaths: z.array(z.string()),
-  failedPaths: z.array(z.string())
+  failedPaths: z.array(z.string()),
+  cancelled: z.boolean().optional().default(false)
 });
 export type SftpDeleteWithBackupResponse = z.infer<typeof sftpDeleteWithBackupResponseSchema>;
 
@@ -191,14 +205,16 @@ export const transferOpSchema = z.object({
   type: z.enum(["upload", "download"]),
   localPath: z.string(),
   remotePath: z.string(),
-  isDirectory: z.boolean()
+  isDirectory: z.boolean(),
+  conflictResolution: z.enum(["overwrite", "skip", "rename"]).optional()
 });
 export type TransferOp = z.infer<typeof transferOpSchema>;
 
 export const sftpTransferStartRequestSchema = z.object({
   sftpSessionId: z.string(),
   operations: z.array(transferOpSchema).min(1),
-  chunkConcurrency: z.union([z.literal(1), z.literal(2), z.literal(4)]).optional().default(1)
+  chunkConcurrency: z.union([z.literal(1), z.literal(2), z.literal(4)]).optional().default(1),
+  fileConcurrency: z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(4)]).optional().default(3)
 });
 export type SftpTransferStartRequest = z.infer<typeof sftpTransferStartRequestSchema>;
 

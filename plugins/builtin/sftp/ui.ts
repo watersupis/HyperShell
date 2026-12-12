@@ -6,14 +6,15 @@ import { activateExistingSftpTab, connectSftpOncePerHost } from "./ui/openSftpTa
 export const sftpUiContribution: PluginUiContribution = {
   id: "sftp",
   migrateSettings: (settings) => {
-    const legacyKeys = ["usePopupTransferMonitor", "autoHideCompletedTransfers", "sftpChunkConcurrency"];
+    const legacyKeys = ["usePopupTransferMonitor", "autoHideCompletedTransfers", "sftpChunkConcurrency", "sftpFileConcurrency"];
     if (!legacyKeys.some((key) => key in settings.general)) return settings;
     const pluginSettings = { ...settings.pluginSettings };
     const sftpSettings = { ...(pluginSettings.sftp ?? {}) };
     for (const key of legacyKeys) {
       const legacyValue = settings.general[key];
       if (sftpSettings[key] === undefined && (typeof legacyValue === "boolean" ||
-          (key === "sftpChunkConcurrency" && [1, 2, 4].includes(legacyValue as number)))) {
+          ((key === "sftpChunkConcurrency" && [1, 2, 4].includes(legacyValue as number))
+            || (key === "sftpFileConcurrency" && [1, 2, 3, 4].includes(legacyValue as number))))) {
         sftpSettings[key] = legacyValue;
       }
     }
@@ -75,12 +76,14 @@ export const sftpUiContribution: PluginUiContribution = {
     },
     keywords: ["file", "browse", "transfer"],
   }],
-  getWorkspaceTabProps: (tab, isActive, onClose) => ({
+  getWorkspaceTabProps: (tab, isActive, onClose, context) => ({
     sftpSessionId: getSftpSessionId(tab) ?? tab.sessionId,
     hostId: tab.hostId ?? tab.profileId ?? "",
+    hostName: tab.title?.replace(/^SFTP:\s*/i, "").trim() || undefined,
     initialRemotePath: typeof tab.pluginData?.initialRemotePath === "string" ? tab.pluginData.initialRemotePath : undefined,
     isActive,
     onClose,
+    openTab: context?.openTab,
   }),
   getTabPresentation: () => ({ label: "SFTP", icon: "folder" }),
   closeWorkspaceTab: (tab, host) => {

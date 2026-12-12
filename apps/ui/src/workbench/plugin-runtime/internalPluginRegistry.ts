@@ -126,7 +126,7 @@ export function getInternalPluginTabPresentation(tab: WorkspacePluginTab): Plugi
 }
 
 export function isPluginWorkspaceTab(tab: WorkspacePluginTab): boolean {
-  return tab.type === "plugin" || isBuiltinPluginTab(tab);
+  return tab.type === "plugin" || tab.type === "project-logs" || isBuiltinPluginTab(tab);
 }
 
 export function canRestoreInternalSavedSession(session: SavedSessionRecord): boolean {

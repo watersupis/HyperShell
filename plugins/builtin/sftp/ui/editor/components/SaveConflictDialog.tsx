@@ -18,6 +18,7 @@ export interface SaveConflictDialogProps {
   // EditorApp) and report why, without this component knowing about SFTP.
   onSaveAs: (newRemotePath: string) => Promise<SaveAsOutcome>;
   onCancel: () => void;
+  t: (key: string) => string;
 }
 
 /**
@@ -31,7 +32,8 @@ export function SaveConflictDialog({
   onOverwrite,
   onReload,
   onSaveAs,
-  onCancel
+  onCancel,
+  t
 }: SaveConflictDialogProps) {
   const [saveAsPath, setSaveAsPath] = useState(`${remotePath}.new`);
   const [saveAsError, setSaveAsError] = useState<string | null>(null);
@@ -68,7 +70,7 @@ export function SaveConflictDialog({
     if (!isMountedRef.current) return;
     setOverwriteBusy(false);
     if (!outcome.ok) {
-      setOverwriteError(outcome.error ?? "Failed to save");
+      setOverwriteError(outcome.error ?? t("Failed to save"));
     }
   };
 
@@ -79,7 +81,7 @@ export function SaveConflictDialog({
     if (!isMountedRef.current) return;
     setSaveAsBusy(false);
     if (!outcome.ok) {
-      setSaveAsError(outcome.error ?? "Failed to save");
+      setSaveAsError(outcome.error ?? t("Failed to save"));
     }
   };
 
@@ -87,14 +89,13 @@ export function SaveConflictDialog({
     <div
       role="dialog"
       aria-modal="true"
-      aria-label="Remote file changed"
+      aria-label={t("Remote file changed")}
       className="absolute inset-0 z-50 flex items-center justify-center bg-black/60"
     >
       <div className="w-[min(520px,90vw)] rounded-lg border border-base-600 bg-base-900 p-4 text-text-primary">
-        <h2 className="text-sm font-semibold">{fileName} changed on the server</h2>
+        <h2 className="text-sm font-semibold">{t("{fileName} changed on the server").replace("{fileName}", fileName)}</h2>
         <p className="mt-1 text-xs text-text-secondary">
-          Someone or something modified this file after you opened it. Saving now would
-          discard those changes.
+          {t("Someone or something modified this file after you opened it. Saving now would discard those changes.")}
         </p>
 
         <div className="mt-3 flex flex-wrap gap-2">
@@ -104,28 +105,28 @@ export function SaveConflictDialog({
             disabled={overwriteBusy}
             onClick={() => void handleOverwriteClick()}
           >
-            {overwriteBusy ? "Overwriting..." : "Overwrite"}
+            {overwriteBusy ? t("Overwriting...") : t("Overwrite")}
           </button>
           <button
             type="button"
             className="rounded border border-accent/20 bg-sky-500/10 px-3 py-1 text-xs text-sky-100"
             onClick={onReload}
           >
-            Reload from server (discards your local changes)
+            {t("Reload from server (discards your local changes)")}
           </button>
           <button
             type="button"
             className="rounded border border-base-600 px-3 py-1 text-xs text-text-secondary"
             onClick={onCancel}
           >
-            Cancel
+            {t("Cancel")}
           </button>
         </div>
         {overwriteError && <p className="mt-1 text-xs text-red-400">{overwriteError}</p>}
 
         <div className="mt-4 border-t border-base-700 pt-3">
           <label className="text-xs text-text-secondary" htmlFor="save-as-path">
-            Or save a copy as:
+            {t("Or save a copy as:")}
           </label>
           <div className="mt-1 flex gap-2">
             <input
@@ -144,7 +145,7 @@ export function SaveConflictDialog({
               disabled={saveAsBusy}
               onClick={() => void handleSaveAsClick()}
             >
-              {saveAsBusy ? "Saving..." : "Save As"}
+              {saveAsBusy ? t("Saving...") : t("Save As")}
             </button>
           </div>
           {saveAsError && <p className="mt-1 text-xs text-red-400">{saveAsError}</p>}

@@ -32,6 +32,36 @@ describe("layoutStore", () => {
     expect(serializeWorkspaceLayout(store.getState()).tabs).toEqual([]);
   });
 
+  it("keeps the project logs view transient like other renderer-owned tabs", () => {
+    const store = createLayoutStore();
+    store.getState().openTab({
+      sessionId: "hypershell:project-logs",
+      title: "Logs",
+      type: "project-logs",
+    });
+
+    expect(store.getState().tabs).toHaveLength(1);
+    expect(serializeWorkspaceLayout(store.getState()).tabs).toEqual([]);
+  });
+
+  it("merges plugin tab data without replacing the SFTP session id", () => {
+    const store = createLayoutStore();
+    store.getState().openTab({
+      sessionId: "sftp-1",
+      title: "SFTP: server-1",
+      type: "plugin",
+      pluginId: "sftp",
+      pluginData: { sftpSessionId: "session-1" },
+    });
+
+    store.getState().mergeTabPluginData("sftp-1", { initialRemotePath: "/home/user" });
+
+    expect(store.getState().tabs[0]?.pluginData).toEqual({
+      sftpSessionId: "session-1",
+      initialRemotePath: "/home/user",
+    });
+  });
+
   it("splits a pane", () => {
     const store = createLayoutStore();
     store.getState().openTab({ sessionId: "s1", title: "server-1" });

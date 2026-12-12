@@ -6,6 +6,7 @@ out/
 .env.*
 test-results/
 apps/desktop/release/
+apps/desktop/release-dir-only/
 apps/desktop/Microsoft
 tmp-linux-release/
 linux-artifacts/

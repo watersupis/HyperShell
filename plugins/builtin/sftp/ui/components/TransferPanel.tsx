@@ -7,7 +7,7 @@ import { transferRowControls } from "../transferRowControls";
 import { toErrorMessage } from "../utils/errorUtils";
 import { formatFileSize } from "../utils/fileUtils";
 import { TransferConflictActions } from "./TransferConflictActions";
-import { useSftpSetting, useSftpI18n, useSftpUiHost } from "../hostServices";
+import { useSftpI18n, useSftpUiHost } from "../hostServices";
 
 function percentage(bytesTransferred: number, totalBytes: number): number {
   if (totalBytes <= 0) {
@@ -20,7 +20,6 @@ function percentage(bytesTransferred: number, totalBytes: number): number {
 export function TransferPanel({ embedded = false }: { embedded?: boolean }) {
   const { t } = useSftpI18n();
   const host = useSftpUiHost();
-  const usePopupTransferMonitor = useSftpSetting<boolean>("usePopupTransferMonitor");
   const transfers = useStore(transferStore, (state) => state.transfers);
   const attentionCount = useStore(transferStore, (state) => state.attentionCount);
   const conflictIds = useStore(transferStore, (state) => state.conflictIds);
@@ -77,21 +76,10 @@ export function TransferPanel({ embedded = false }: { embedded?: boolean }) {
     }
   };
 
-  if (usePopupTransferMonitor && !embedded) {
-    return null;
-  }
-
   const filteredTransfers =
     filter === "all"
       ? transfers
-      : filter === "active"
-        ? transfers.filter(
-            (transfer) =>
-              transfer.status === "queued" ||
-              transfer.status === "active" ||
-              transfer.status === "paused"
-          )
-        : transfers.filter((transfer) => transfer.status === filter);
+      : transfers.filter((transfer) => transfer.status === filter);
 
   if (!embedded && !panelOpen) {
     return attentionCount > 0 ? (
@@ -111,7 +99,7 @@ export function TransferPanel({ embedded = false }: { embedded?: boolean }) {
         <div className="flex items-center gap-3">
           <span className="text-sm font-medium text-text-primary">{t("Transfers")}</span>
           <div className="flex gap-1 text-xs">
-            {(["all", "active", "completed", "failed", "interrupted"] as const).map((option) => (
+            {(["all", "completed", "failed"] as const).map((option) => (
               <button
                 key={option}
                 type="button"
@@ -215,6 +203,7 @@ export function TransferPanel({ embedded = false }: { embedded?: boolean }) {
                 <TransferConflictActions
                   transferId={transfer.transferId}
                   onResolve={(id, resolution, applyToAll) => resolveTransferConflict(host, id, resolution, applyToAll)}
+                  onCancel={(id) => { void cancelTransfer(id); }}
                 />
               )}
 

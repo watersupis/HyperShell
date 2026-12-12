@@ -12,6 +12,8 @@ export interface ActivityBarProps {
   sidebarOpen: boolean;
   onToggleSidebar: () => void;
   onQuickConnect: () => void;
+  onOpenProjectLogs: () => void;
+  projectLogsOpen: boolean;
   onOpenSettings: () => void;
   onOpenPlugin: (pluginId: string, placement: "workspace.tab" | "workspace.secondarySidebar" | "workspace.panel", title: string) => void;
   onOpenWorkspaceTargets?: (targets: WorkspaceLaunchTarget[], preset: WorkspacePreset) => Promise<void>;
@@ -23,6 +25,8 @@ export function ActivityBar({
   sidebarOpen,
   onToggleSidebar,
   onQuickConnect,
+  onOpenProjectLogs,
+  projectLogsOpen,
   onOpenSettings,
   onOpenPlugin,
   onOpenWorkspaceTargets,
@@ -70,7 +74,9 @@ export function ActivityBar({
         aria-expanded={sidebarOpen}
         aria-pressed={sidebarOpen}
         title={sidebarToggleLabel}
-        onClick={onToggleSidebar}
+        onClick={() => {
+          onToggleSidebar();
+        }}
         className={`flex size-9 items-center justify-center rounded-md transition-colors ${sidebarOpen ? "bg-base-700 text-text-primary" : "text-text-muted hover:bg-base-700/60 hover:text-text-primary"}`}
       >
         <svg width="18" height="18" viewBox="0 0 20 20" fill="none" aria-hidden="true">
@@ -137,6 +143,19 @@ export function ActivityBar({
         onClick={onOpenPlugins}
       >
         <PluginIcon size={18} />
+      </button>
+
+      <button
+        type="button"
+        aria-label={t("Logs")}
+        aria-pressed={projectLogsOpen}
+        title={t("Logs")}
+        onClick={onOpenProjectLogs}
+        className={`flex size-9 items-center justify-center rounded-md transition-colors ${projectLogsOpen ? "bg-base-700 text-text-primary" : "text-text-muted hover:bg-base-700/60 hover:text-text-primary"}`}
+      >
+        <svg width="18" height="18" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+          <path d="M3.5 3.5h13v13h-13zM6.5 7h7M6.5 10h7M6.5 13h4" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
       </button>
 
       <button

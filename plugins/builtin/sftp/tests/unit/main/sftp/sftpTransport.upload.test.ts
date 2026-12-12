@@ -1,8 +1,8 @@
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Writable } from "node:stream";
-import { afterAll, describe, expect, it } from "vitest";
+import { Readable, Writable } from "node:stream";
+import { afterAll, describe, expect, it, vi } from "vitest";
 
 import { createSftpTransport, type SftpConnectionOptions } from "../../../../main/sftp/sftpTransport";
 
@@ -240,6 +240,48 @@ describe("upload", () => {
     expect(unlinkCalls).toHaveLength(0);
   });
 
+  it("removes the resumable temp file when the local source is missing", async () => {
+    const unlinked: string[] = [];
+    const session = {
+      lstat: statMissing,
+      stat: statMissing,
+      createWriteStream: () => collectingWriteStream([]),
+      rename: (_from: string, _to: string, cb: Cb) => cb(new Error("unexpected rename")),
+      unlink: (path: string, cb: Cb) => {
+        unlinked.push(path);
+        cb(null);
+      },
+    };
+
+    const transport = await connectWithSession(session);
+    await expect(transport.upload(join(localDir, "missing-source.txt"), "/dir/missing-source.txt", {
+      resumeOffset: 0,
+    })).rejects.toMatchObject({ code: "ENOENT" });
+
+    expect(unlinked).toContain("/dir/.missing-source.txt.hypershell-upload.tmp");
+  });
+
+  it("cleans stale resumable artifacts when a parallel upload source is missing during preflight", async () => {
+    const unlinked: string[] = [];
+    const session = {
+      lstat: statMissing,
+      stat: statMissing,
+      unlink: (path: string, cb: Cb) => {
+        unlinked.push(path);
+        cb(null);
+      },
+    };
+
+    const transport = await connectWithSession(session);
+    await expect(transport.upload(join(localDir, "missing-parallel-source.txt"), "/dir/missing-parallel-source.txt", {
+      resumeOffset: 0,
+      chunkConcurrency: 2,
+    })).rejects.toMatchObject({ code: "ENOENT" });
+
+    expect(unlinked).toContain("/dir/.missing-parallel-source.txt.hypershell-upload.tmp");
+    expect(unlinked.some((path) => /\.hypershell-upload-[0-9a-f]{12}\.manifest$/.test(path))).toBe(true);
+  });
+
   it("rejects on abort and keeps a resumable partial for the next attempt", async () => {
     const unlinkCalls: string[] = [];
     const abortController = new AbortController();
@@ -268,5 +310,179 @@ describe("upload", () => {
       })
     ).rejects.toThrow("Upload aborted");
     expect(unlinkCalls).toHaveLength(0);
+  });
+
+  it("writes independent file ranges concurrently before the final rename", async () => {
+    const content = "0123456789".repeat(20000);
+    const path = localFile("parallel.txt", content);
+    const writes: Array<{ position: number; length: number }> = [];
+    const remoteBytes = Buffer.alloc(content.length);
+    let activeWrites = 0;
+    let maxActiveWrites = 0;
+    const session = {
+      lstat: statMissing,
+      stat: (filePath: string, cb: StatCb) => filePath !== "/dir/parallel.txt"
+        ? cb(undefined, { size: content.length, mode: 0o100644, mtime: 0 })
+        : cb(new Error("no such file"), undefined),
+      createWriteStream: () => collectingWriteStream([]),
+      open: (filePath: string, mode: string, cb: (err: Error | undefined, handle: Buffer) => void) => cb(undefined, Buffer.from(`${filePath}|${mode}`)),
+      write: (_handle: Buffer, buffer: Buffer, offset: number, length: number, position: number, cb: Cb) => {
+        writes.push({ position, length });
+        activeWrites += 1;
+        maxActiveWrites = Math.max(maxActiveWrites, activeWrites);
+        setTimeout(() => {
+          buffer.copy(remoteBytes, position, offset, offset + length);
+          activeWrites -= 1;
+          cb(null);
+        }, 5);
+      },
+      read: (handle: Buffer, buffer: Buffer, offset: number, length: number, position: number, cb: (error: Error | null, bytesRead: number) => void) => {
+        if (!handle.toString().endsWith("|r")) {
+          cb(new Error("handle is not open for reading"), 0);
+          return;
+        }
+        const bytesRead = Math.max(0, Math.min(length, remoteBytes.length - position));
+        remoteBytes.copy(buffer, offset, position, position + bytesRead);
+        cb(null, bytesRead);
+      },
+      close: (_handle: Buffer, cb: Cb) => cb(null),
+      rename: (_from: string, _to: string, cb: Cb) => cb(null),
+      unlink: (_path: string, cb: Cb) => cb(null)
+    };
+
+    const transport = await connectWithSession(session);
+    await transport.upload(path, "/dir/parallel.txt", { chunkConcurrency: 4, chunkSize: 64 * 1024 });
+
+    expect(writes.length).toBeGreaterThan(1);
+    expect(maxActiveWrites).toBeGreaterThan(1);
+    expect(Buffer.compare(remoteBytes, Buffer.from(content))).toBe(0);
+  });
+
+  it("refuses to commit a parallel upload when final read-back verification fails", async () => {
+    const content = Buffer.from("verified payload");
+    const path = localFile("parallel-corrupt.txt", content.toString());
+    const remoteBytes = Buffer.alloc(content.length);
+    const rename = vi.fn((_from: string, _to: string, cb: Cb) => cb(null));
+    const session = {
+      lstat: statMissing,
+      stat: (filePath: string, cb: StatCb) => filePath.endsWith(".hypershell-upload.tmp")
+        ? cb(undefined, { size: remoteBytes.length, mode: 0o100644, mtime: 0 })
+        : cb(new Error("no such file"), undefined),
+      createWriteStream: () => collectingWriteStream([]),
+      open: (filePath: string, mode: string, cb: (error: Error | undefined, handle: Buffer) => void) => cb(undefined, Buffer.from(`${filePath}|${mode}`)),
+      write: (_handle: Buffer, buffer: Buffer, offset: number, length: number, position: number, cb: Cb) => {
+        buffer.copy(remoteBytes, position, offset, offset + length);
+        remoteBytes[0] ^= 0xff;
+        cb(null);
+      },
+      read: (handle: Buffer, buffer: Buffer, offset: number, length: number, position: number, cb: (error: Error | null, bytesRead: number) => void) => {
+        if (!handle.toString().endsWith("|r")) {
+          cb(new Error("handle is not open for reading"), 0);
+          return;
+        }
+        const bytesRead = Math.max(0, Math.min(length, remoteBytes.length - position));
+        remoteBytes.copy(buffer, offset, position, position + bytesRead);
+        cb(null, bytesRead);
+      },
+      close: (_handle: Buffer, cb: Cb) => cb(null),
+      rename,
+      unlink: (_filePath: string, cb: Cb) => cb(null)
+    };
+
+    const transport = await connectWithSession(session);
+    await expect(transport.upload(path, "/dir/parallel-corrupt.txt", { resumeOffset: 0, chunkConcurrency: 2, chunkSize: 64 * 1024 }))
+      .rejects.toThrow("Parallel upload final verification failed");
+    expect(rename.mock.calls.some(([, targetPath]) => targetPath === "/dir/parallel-corrupt.txt")).toBe(false);
+  });
+
+  it("resumes parallel uploads from manifest-confirmed ranges", async () => {
+    const content = Buffer.from("0123456789".repeat(20000));
+    const path = localFile("parallel-resume.txt", content.toString());
+    const files = new Map<string, Buffer>();
+    const firstAttemptPositions: number[] = [];
+    const retriedPositions: number[] = [];
+    let failOnce = true;
+    const stat = (filePath: string, cb: StatCb) => {
+      const value = files.get(filePath);
+      if (!value) return cb(new Error("no such file"), undefined);
+      cb(undefined, { size: value.length, mode: 0o100644, mtime: 0 });
+    };
+    const createWriteStream = (filePath: string, options?: { start?: number }) => {
+      let position = options?.start ?? 0;
+      return new Writable({
+        write(chunk: Buffer, _encoding, callback) {
+          const previous = files.get(filePath) ?? Buffer.alloc(0);
+          const next = Buffer.alloc(Math.max(previous.length, position + chunk.length));
+          previous.copy(next);
+          chunk.copy(next, position);
+          files.set(filePath, next);
+          position += chunk.length;
+          callback();
+        }
+      });
+    };
+    const session = {
+      lstat: statMissing,
+      stat,
+      createWriteStream,
+      createReadStream: (filePath: string, options?: { start?: number }) => {
+        const value = files.get(filePath) ?? Buffer.alloc(0);
+        return Readable.from(value.subarray(options?.start ?? 0));
+      },
+      open: (filePath: string, _mode: string, cb: (err: Error | undefined, handle: Buffer) => void) => {
+        if (!files.has(filePath)) files.set(filePath, Buffer.alloc(0));
+        cb(undefined, Buffer.from(filePath));
+      },
+      write: (handle: Buffer, buffer: Buffer, offset: number, length: number, position: number, cb: Cb) => {
+        const targetPath = handle.toString();
+        const positions = failOnce ? firstAttemptPositions : retriedPositions;
+        positions.push(position);
+        if (failOnce && position === 65536) {
+          failOnce = false;
+          cb(new Error("connection reset"));
+          return;
+        }
+        const previous = files.get(targetPath) ?? Buffer.alloc(0);
+        const next = Buffer.alloc(Math.max(previous.length, position + length));
+        previous.copy(next);
+        buffer.copy(next, position, offset, offset + length);
+        files.set(targetPath, next);
+        cb(null);
+      },
+      read: (handle: Buffer, buffer: Buffer, offset: number, length: number, position: number, cb: (error: Error | null, bytesRead: number) => void) => {
+        const value = files.get(handle.toString()) ?? Buffer.alloc(0);
+        const bytesRead = Math.max(0, Math.min(length, value.length - position));
+        value.copy(buffer, offset, position, position + bytesRead);
+        cb(null, bytesRead);
+      },
+      close: (_handle: Buffer, cb: Cb) => cb(null),
+      rename: (from: string, to: string, cb: Cb) => {
+        const value = files.get(from);
+        if (!value) return cb(new Error("no such file"));
+        files.set(to, value);
+        files.delete(from);
+        cb(null);
+      },
+      unlink: (filePath: string, cb: Cb) => {
+        files.delete(filePath);
+        cb(null);
+      }
+    };
+
+    const transport = await connectWithSession(session);
+    await expect(transport.upload(path, "/dir/parallel-resume.txt", {
+      resumeOffset: 0,
+      chunkConcurrency: 2,
+      chunkSize: 65536
+    })).rejects.toThrow("connection reset");
+    const persistedBeforeRetry = new Set(firstAttemptPositions.filter((position) => position !== 65536));
+    await transport.upload(path, "/dir/parallel-resume.txt", {
+      resumeOffset: 0,
+      chunkConcurrency: 2,
+      chunkSize: 65536
+    });
+
+    expect(retriedPositions.some((position) => persistedBeforeRetry.has(position))).toBe(false);
+    expect(files.get("/dir/parallel-resume.txt")).toEqual(content);
   });
 });

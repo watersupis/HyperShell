@@ -31,6 +31,18 @@ let nextCallId = 0;
 let nextHeaderRegistrationId = 0;
 let pluginDisposable;
 const send = (message) => parentWindow.postMessage({ pluginId, ...message }, "*");
+const formatLogValue = (value) => {
+  if (typeof value === "string") return value;
+  if (value instanceof Error) return value.stack || (value.name + ": " + value.message);
+  try { const result = JSON.stringify(value); return result === undefined ? String(value) : result; }
+  catch { return String(value); }
+};
+const logger = Object.fromEntries(["debug", "info", "warn", "error"].map((level) => [level, (...values) => send({ type: "project.log", level, message: values.map(formatLogValue).join(" ").slice(0, 8000) })]));
+for (const level of ["debug", "info", "warn", "error", "log"]) {
+  const original = console[level].bind(console);
+  const projectLevel = level === "log" ? "info" : level;
+  console[level] = (...values) => { original(...values); logger[projectLevel](...values); };
+}
 window.addEventListener("beforeunload", () => send({ type: "plugin.navigationAttempt" }), { once: true });
 const host = new Proxy(Object.create(null), {
   get(_target, group) {
@@ -111,7 +123,8 @@ try {
     grantedPermissions: ${JSON.stringify(input.grantedPermissions)},
     launchContext,
     registrations,
-    host
+    host,
+    logger
   });
   send({ type: "plugin.ready" });
 } catch (error) {

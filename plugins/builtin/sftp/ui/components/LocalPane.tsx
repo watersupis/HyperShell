@@ -27,6 +27,7 @@ export interface LocalPaneProps {
   store: StoreApi<SftpStoreState>;
   onTransfer: (localPaths: string[], remotePath: string) => void;
   onDownload: (remotePaths: string[], localPath: string) => void;
+  onMove?: (paths: string[], targetDirectory: string) => void;
   onCopy?: (paths: string[]) => void;
   onCut?: (paths: string[]) => void;
   onPaste?: (targetDirectory?: string) => void;
@@ -47,7 +48,7 @@ function getFileName(filePath: string): string {
   return segments[segments.length - 1] || filePath;
 }
 
-export function LocalPane({ store, onTransfer, onDownload, onCopy = () => {}, onCut = () => {}, onPaste = () => {}, canPaste = false, isActive, onActivate, breadcrumbRef }: LocalPaneProps) {
+export function LocalPane({ store, onTransfer, onDownload, onMove = () => {}, onCopy = () => {}, onCut = () => {}, onPaste = () => {}, canPaste = false, isActive, onActivate, breadcrumbRef }: LocalPaneProps) {
   const host = useSftpUiHost();
   const ConfirmDialog = host.ui.ConfirmDialog;
   const PromptDialog = host.ui.PromptDialog;
@@ -104,6 +105,8 @@ export function LocalPane({ store, onTransfer, onDownload, onCopy = () => {}, on
     open: false,
     paths: [],
   });
+  const [deleteProgress, setDeleteProgress] = useState<{ current: number; total: number } | null>(null);
+  const deleteCancelRef = useRef(false);
 
   const requestGuardRef = useRef<RequestGuard | null>(null);
   if (requestGuardRef.current === null) {
@@ -225,57 +228,9 @@ export function LocalPane({ store, onTransfer, onDownload, onCopy = () => {}, on
     [onDownload, localPath]
   );
 
-  const handleInternalMove = useCallback(
-    async (paths: string[], targetDirectory: string) => {
-      const normalizedTarget = targetDirectory.replace(/\\/g, "/").replace(/\/+$/, "");
-      let failed = 0;
-      const moved: Array<{ from: string; to: string }> = [];
-      const progressId = toast.loading(t("Moving {current}/{total}")
-        .replace("{current}", "0")
-        .replace("{total}", String(paths.length)));
-
-      for (const [index, filePath] of paths.entries()) {
-        toast.loading(t("Moving {current}/{total}")
-          .replace("{current}", String(index + 1))
-          .replace("{total}", String(paths.length)), { id: progressId });
-        const normalizedSource = filePath.replace(/\\/g, "/").replace(/\/+$/, "");
-        const comparableSource = /^[a-z]:\//i.test(normalizedSource) ? normalizedSource.toLowerCase() : normalizedSource;
-        const comparableTarget = /^[a-z]:\//i.test(normalizedTarget) ? normalizedTarget.toLowerCase() : normalizedTarget;
-        if (comparableSource === comparableTarget) continue;
-        if (comparableTarget.startsWith(`${comparableSource}/`)) {
-          failed += 1;
-          store.getState().recordOperation(`fsRename(oldPath: "${filePath}", target: "${targetDirectory}")`, "Cannot move a directory into itself", false, "Move");
-          continue;
-        }
-
-        const separator = targetDirectory.includes("\\") ? "\\" : "/";
-        const newPath = `${targetDirectory.replace(/[\\/]$/, "")}${separator}${getFileName(filePath)}`;
-        if (normalizedSource === newPath.replace(/\\/g, "/").replace(/\/+$/, "")) continue;
-
-        try {
-          await host.files.rename({ oldPath: filePath, newPath });
-          store.getState().recordOperation(`fsRename(oldPath: "${filePath}", newPath: "${newPath}")`, t("Succeeded"), true, "Move", { type: "path-change", pane: "local", changes: [{ from: filePath, to: newPath }] });
-          moved.push({ from: filePath, to: newPath });
-        } catch (error) {
-          failed += 1;
-          store.getState().recordOperation(`fsRename(oldPath: "${filePath}", newPath: "${newPath}")`, error instanceof Error ? error.message : "Failed to move", false, "Move");
-        }
-      }
-
-      if (moved.length > 0) {
-        store.getState().setLocalSelection(new Set(moved.map((item) => item.to)));
-        store.getState().setLocalPath(targetDirectory);
-        toast.success(t("Move completed"), { id: progressId });
-      } else if (failed > 0) {
-        toast.error(`${t("Failed to move")}: ${failed}`, { id: progressId });
-        await loadDirectory(localPath);
-      } else {
-        toast.dismiss(progressId);
-      }
-      if (failed > 0 && moved.length > 0) toast.error(`${t("Failed to move")}: ${failed}`);
-    },
-    [loadDirectory, localPath, store, t]
-  );
+  const handleInternalMove = useCallback((paths: string[], targetDirectory: string) => {
+    onMove(paths, targetDirectory);
+  }, [onMove]);
 
   // External drop: OS files → no meaningful action for local-to-local
   const handleExternalDrop = useCallback(
@@ -346,30 +301,29 @@ export function LocalPane({ store, onTransfer, onDownload, onCopy = () => {}, on
   const handleDeleteConfirm = useCallback(async () => {
     const { paths } = deleteDialog;
     setDeleteDialog({ open: false, paths: [] });
+    deleteCancelRef.current = false;
+    setDeleteProgress({ current: 0, total: paths.length });
 
     let failed = 0;
-      const progressId = toast.loading(t("Deleting {current}/{total}")
-        .replace("{current}", "0")
-        .replace("{total}", String(paths.length)));
-      for (const [index, filePath] of paths.entries()) {
-        toast.loading(t("Deleting {current}/{total}")
-          .replace("{current}", String(index + 1))
-          .replace("{total}", String(paths.length)), { id: progressId });
+    let completed = 0;
+    for (const filePath of paths) {
+      if (deleteCancelRef.current) break;
       try {
         await host.files.trash({ path: filePath });
-          store.getState().recordOperation(`fsTrash(path: "${filePath}")`, t("Succeeded"), true, "Delete");
+        completed += 1;
+        store.getState().recordOperation(`fsTrash(path: "${filePath}")`, t("Succeeded"), true, "Delete");
       } catch {
         failed += 1;
-          store.getState().recordOperation(`fsTrash(path: "${filePath}")`, t("Failed"), false, "Delete");
+        store.getState().recordOperation(`fsTrash(path: "${filePath}")`, t("Failed"), false, "Delete");
       }
+      setDeleteProgress({ current: completed + failed, total: paths.length });
     }
 
-    if (failed > 0) {
-        toast.error(`Failed to delete ${failed} item${failed === 1 ? "" : "s"}`, { id: progressId });
-      } else {
-        toast.success(t("Delete completed"), { id: progressId });
-    }
-
+    const cancelled = deleteCancelRef.current;
+    setDeleteProgress(null);
+    if (failed > 0) toast.error(`Failed to delete ${failed} item${failed === 1 ? "" : "s"}`);
+    else if (cancelled) toast.message(t("Delete cancelled"));
+    else toast.success(t("Delete completed"));
     await loadDirectory(localPath);
   }, [deleteDialog, host, loadDirectory, localPath, store, t]);
 
@@ -499,7 +453,9 @@ export function LocalPane({ store, onTransfer, onDownload, onCopy = () => {}, on
         <div className="mx-0.5 h-3 w-px bg-base-700" />
         <DriveSelector currentPath={localPath} onSelect={handleNavigate} />
         <div className="mx-0.5 h-3 w-px bg-base-700" />
-        <PathBreadcrumb ref={breadcrumbRef} path={localPath} onNavigate={handleNavigate} separator="\\" editable onPathSubmit={handleNavigate} />
+        <div className="flex h-7 min-w-0 flex-1 items-center overflow-hidden rounded border border-base-700 bg-base-800/60 px-2 transition-colors hover:border-base-600 focus-within:border-accent/50">
+          <PathBreadcrumb ref={breadcrumbRef} path={localPath} onNavigate={handleNavigate} separator="\\" editable onPathSubmit={handleNavigate} />
+        </div>
       </div>
 
       <FileList
@@ -551,6 +507,23 @@ export function LocalPane({ store, onTransfer, onDownload, onCopy = () => {}, on
         onConfirm={() => { void handleDeleteConfirm(); }}
         onCancel={() => setDeleteDialog({ open: false, paths: [] })}
       />
+
+      {deleteProgress && (
+        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/50 p-4" role="presentation">
+          <section role="dialog" aria-modal="true" aria-label={t("Deleting files")} className="w-full max-w-md rounded-lg border border-border-bright bg-base-850 p-4 shadow-2xl">
+            <div className="flex items-center justify-between text-sm text-text-primary">
+              <span>{t("Deleting {current}/{total}").replace("{current}", String(deleteProgress.current)).replace("{total}", String(deleteProgress.total))}</span>
+              <span className="text-xs text-text-secondary">{deleteProgress.current} / {deleteProgress.total}</span>
+            </div>
+            <div className="mt-3 h-2 overflow-hidden rounded-full bg-base-700" role="progressbar" aria-valuemin={0} aria-valuemax={deleteProgress.total} aria-valuenow={deleteProgress.current}>
+              <div className="h-full rounded-full bg-accent transition-all" style={{ width: `${deleteProgress.total ? Math.min(100, deleteProgress.current / deleteProgress.total * 100) : 0}%` }} />
+            </div>
+            <div className="mt-3 flex justify-end">
+              <button type="button" className="rounded border border-border-bright px-3 py-1.5 text-xs text-text-primary hover:bg-base-700" onClick={() => { deleteCancelRef.current = true; }}>{t("Cancel")}</button>
+            </div>
+          </section>
+        </div>
+      )}
     </div>
   );
 }

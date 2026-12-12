@@ -34,6 +34,8 @@ describe("createSandboxDocument", () => {
     expect(bootstrap).toContain("registerSecondarySidebarHeader");
     expect(bootstrap).toContain('"sidebar.header.register"');
     expect(bootstrap).toContain('"sidebar.header.action"');
+    expect(bootstrap).toContain('type: "project.log"');
+    expect(bootstrap).toContain("    logger\n  });");
     const pluginMatch = /import\("data:text\/javascript;base64,([A-Za-z0-9+/=]+)"\)/.exec(bootstrap);
     expect(pluginMatch).not.toBeNull();
     expect(Buffer.from(pluginMatch![1], "base64").toString("utf8")).toBe(source);

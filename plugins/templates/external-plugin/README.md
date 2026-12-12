@@ -29,6 +29,9 @@ are currently provided by the HyperShell repository.
    registration's `dispose()` from the plugin's returned `dispose()` method.
 6. Use only typed `context.host` capabilities. A host ID or launch context is
    context, not permission.
+7. Use `context.logger.debug/info/warn/error` for diagnostics. Messages appear
+   in the Project Logs page with their level and plugin ID; never log passwords,
+   tokens, or other secrets.
 
 Do not add plugin-ID conditionals to HyperShell core. Put feature behavior,
 state, UI, tests, and documentation in the plugin. If a missing host capability
@@ -109,6 +112,8 @@ for supported UI placements.
    `dispose()` 中释放所有注册项。
 6. 只通过类型化的 `context.host` 能力访问宿主。host ID 和启动上下文只是
    上下文，不代表已获得权限。
+7. 使用 `context.logger.debug/info/warn/error` 记录诊断信息。日志会按级别和
+   插件 ID 显示在“项目日志”页面；不要记录密码、令牌等机密。
 
 不要在 HyperShell 核心中添加针对插件 ID 的条件分支。功能逻辑、状态、UI、
 测试和说明文档归插件自身所有。若缺少宿主能力，应先提出通用、经过 schema

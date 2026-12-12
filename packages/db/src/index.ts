@@ -59,6 +59,8 @@ export function withOpenDatabase<T>(
   }
 }
 
+const LATEST_SCHEMA_VERSION = 23;
+
 export function openDatabase(databasePath = ":memory:"): SqliteDatabase {
   const db = new Database(databasePath);
 
@@ -70,6 +72,14 @@ export function openDatabase(databasePath = ":memory:"): SqliteDatabase {
   db.pragma("cache_size = -8000");
   db.pragma("temp_store = MEMORY");
   db.pragma("foreign_keys = ON");
+
+  const schemaVersionRow = db.prepare("PRAGMA user_version").get() as
+    | { user_version?: number }
+    | undefined;
+  const currentSchemaVersion = Number(schemaVersionRow?.user_version ?? 0);
+  if (currentSchemaVersion >= LATEST_SCHEMA_VERSION) {
+    return db;
+  }
   db.exec(readMigration("001_init.sql"));
   db.exec(readMigration("002_sftp_bookmarks.sql"));
 
@@ -148,6 +158,9 @@ export function openDatabase(databasePath = ":memory:"): SqliteDatabase {
 
   // Migration 022: preserve each recording's actual location when the configured folder changes.
   execGuardedStatements(db, readMigration("022_session_recording_file_path.sql"));
+
+  // Migration 023: unified structured application and plugin logs.
+  execGuardedStatements(db, readMigration("023_project_logs.sql"));
   const hasLegacySnippets = db.prepare(
     "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'snippets'"
   ).get();
@@ -163,10 +176,14 @@ export function openDatabase(databasePath = ":memory:"): SqliteDatabase {
     })();
   }
 
+  db.pragma(`user_version = ${LATEST_SCHEMA_VERSION}`);
+
   return db;
 }
 
 export * from "./repositories";
+export { createProjectLogsRepository } from "./projectLogsRepository";
+export type { ProjectLogRecord, ProjectLogLevel } from "./projectLogsRepository";
 export type {
   SavedSessionRecord,
   SavedSessionInput,

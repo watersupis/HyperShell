@@ -11,9 +11,11 @@ import type { PathBreadcrumbHandle } from "./PathBreadcrumb";
 
 export interface SftpDualPaneProps {
   store: StoreApi<SftpStoreState>;
+  singlePane?: boolean;
   onUpload: (localPaths: string[], remotePath: string) => void;
   onDownload: (remotePaths: string[], localPath: string) => void;
   onEdit: (remotePath: string) => void;
+  onExtract: (remotePath: string) => void;
   onProperties: (remotePath: string) => void;
   onRename: (remotePath: string) => void;
   onDelete: (paths: string[]) => void;
@@ -23,15 +25,18 @@ export interface SftpDualPaneProps {
   onCopy: (paths: string[]) => void;
   onCut: (paths: string[]) => void;
   onPaste: (targetDirectory?: string) => void;
+  onMove: (paths: string[], targetDirectory: string, pane: "local" | "remote") => void;
   canPaste: boolean;
   filterInputRef: React.RefObject<HTMLInputElement | null>;
 }
 
 export function SftpDualPane({
   store,
+  singlePane = false,
   onUpload,
   onDownload,
   onEdit,
+  onExtract,
   onProperties,
   onRename,
   onDelete,
@@ -41,6 +46,7 @@ export function SftpDualPane({
   onCopy,
   onCut,
   onPaste,
+  onMove,
   canPaste,
   filterInputRef
 }: SftpDualPaneProps) {
@@ -222,7 +228,6 @@ export function SftpDualPane({
   return (
     // The application role exists precisely so this region owns its own
     // keyboard handling.
-    // eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions
     <div
       ref={containerRef}
       role="application"
@@ -241,29 +246,31 @@ export function SftpDualPane({
       }}
       onKeyDownCapture={handleKeyDown}
     >
-      <div
+      {!singlePane && <div
         style={{ width: `${splitRatio * 100}%` }}
         className="flex min-h-0 min-w-[260px] flex-col border-r border-base-700"
       >
-        <LocalPane store={store} onTransfer={onUpload} onDownload={onDownload} onCopy={onCopy} onCut={onCut} onPaste={onPaste} canPaste={canPaste} isActive={activePane === "local"} onActivate={() => setActivePane("local")} breadcrumbRef={localBreadcrumbRef} />
-      </div>
+        <LocalPane store={store} onTransfer={onUpload} onDownload={onDownload} onMove={(paths, target) => onMove(paths, target, "local")} onCopy={onCopy} onCut={onCut} onPaste={onPaste} canPaste={canPaste} isActive={activePane === "local"} onActivate={() => setActivePane("local")} breadcrumbRef={localBreadcrumbRef} />
+      </div>}
 
-      <div
+      {!singlePane && <div
         role="separator"
         aria-orientation="vertical"
         className="relative z-10 w-2 shrink-0 cursor-col-resize bg-base-700 transition-colors hover:bg-accent"
         onMouseDown={handleMouseDown}
-      />
+      />}
 
       <div
-        style={{ width: `${(1 - splitRatio) * 100}%` }}
-        className="flex min-h-0 min-w-[260px] flex-col"
+        style={{ width: singlePane ? "100%" : `${(1 - splitRatio) * 100}%` }}
+        className={`flex min-h-0 min-w-0 flex-col ${singlePane ? "" : "min-w-[260px]"}`}
       >
         <RemotePane
           store={store}
           onTransfer={onDownload}
           onUpload={onUpload}
+          onMove={(paths, target) => onMove(paths, target, "remote")}
           onEdit={onEdit}
+          onExtract={onExtract}
           onProperties={onProperties}
           onRename={onRename}
           onDelete={onDelete}
@@ -276,6 +283,7 @@ export function SftpDualPane({
           isActive={activePane === "remote"}
           onActivate={() => setActivePane("remote")}
           breadcrumbRef={remoteBreadcrumbRef}
+          showType={singlePane}
         />
       </div>
     </div>

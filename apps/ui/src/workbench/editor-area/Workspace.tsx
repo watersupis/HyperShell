@@ -36,6 +36,7 @@ import { internalPluginUiHostServices } from "../plugin-runtime/internalPluginUi
 import { pluginPanelViewId, useWorkbenchPanelStore } from "../panel/panelStore";
 import { useRecordingStore } from "../../../../../plugins/builtin/session-recording/ui/recordingStore";
 import { PluginIcon } from "../plugin-runtime/PluginIcon";
+import { ProjectLogsPage } from "../logs/ProjectLogsPage";
 
 const { terminal: TerminalPane } = workspaceFeatureRegistry;
 const COMMAND_BROADCAST_OWNER = "com.hypershell.quick-command-center:broadcast";
@@ -152,7 +153,9 @@ function PaneView({
             key={tab.tabKey ?? tab.sessionId}
             className={`absolute inset-0 flex flex-col ${isVisible ? "z-10" : "invisible pointer-events-none"}`}
           >
-            {InternalTab && internalPlugin?.getWorkspaceTabProps ? (
+            {tab.type === "project-logs" ? (
+              <ProjectLogsPage />
+            ) : InternalTab && internalPlugin?.getWorkspaceTabProps ? (
               <InternalTab
                 host={internalPluginUiHostServices}
                 {...internalPlugin.getWorkspaceTabProps(
@@ -424,6 +427,7 @@ function PaneLayoutView({
                           const pane = state.panes.find((item) => item.tabSessionIds.includes(sessionId));
                           state.activateTab(sessionId, pane?.paneId);
                         }}
+                        updateTabPluginData={(sessionId: string, data: Record<string, unknown>) => layoutStore.getState().mergeTabPluginData(sessionId, data)}
                       />
                     );
                   }).concat(session.transport === "ssh" && session.hostId ? terminalToolbarPlugins

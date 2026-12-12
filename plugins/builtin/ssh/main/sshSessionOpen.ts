@@ -98,9 +98,20 @@ export function createSshSessionOpenPreparer(
       hasIdentityFile: Boolean(preparedOptions.identityFile),
     });
 
+    const sftpWorkingDirectory =
+      typeof request.pluginData?.sftpWorkingDirectory === "string" &&
+      request.pluginData.sftpWorkingDirectory.trim().length > 0
+        ? request.pluginData.sftpWorkingDirectory
+        : undefined;
+
     return {
       input: {
         sshOptions: preparedOptions,
+        ...(sftpWorkingDirectory
+          ? {
+              startupCommand: `cd -- '${sftpWorkingDirectory.replace(/'/g, "'\\''")}'; exec "$SHELL" -l`,
+            }
+          : {}),
         autoReconnect: request.autoReconnect ?? Boolean(host?.autoReconnect),
         maxReconnectAttempts:
           request.reconnectMaxAttempts ??

@@ -14,6 +14,9 @@ import type {
   RecordingFramesResponse,
   ExportRecordingRequest,
   ExportRecordingResponse,
+  ProjectLogAppendRequest,
+  ProjectLogEntry,
+  ProjectLogListRequest,
   SavedSessionRecord,
   SessionSaveStateRequest,
   SessionSaveStateResponse,
@@ -54,6 +57,7 @@ import type {
   SftpChmodRequest,
   SftpDeleteRequest,
   SftpDeleteWithBackupRequest,
+  SftpDeleteWithBackupCancelRequest,
   SftpDeleteWithBackupResponse,
   SftpRestoreDeleteBackupRequest,
   SftpOperationLog,
@@ -66,6 +70,7 @@ import type {
   SftpReadFileResponse,
   SftpRenameRequest,
   SftpCopyRequest,
+  SftpExtractArchiveRequest,
   SftpEntry,
   SftpStatRequest,
   SftpTransferCancelRequest,
@@ -167,6 +172,10 @@ declare global {
       getHostConnectionInfo?: (request: { hostId: string }) => Promise<HostConnectionInfo | null>;
       setHostStatusTargets?: (request: HostStatusTargetsRequest) => Promise<void>;
       onHostStatus?: (listener: (event: HostStatusEvent) => void) => () => void;
+      projectLogAppend?: (request: ProjectLogAppendRequest) => Promise<ProjectLogEntry>;
+      projectLogsList?: (request?: ProjectLogListRequest) => Promise<ProjectLogEntry[]>;
+      projectLogsClear?: () => Promise<void>;
+      onProjectLog?: (listener: (entry: ProjectLogEntry) => void) => () => void;
       upsertHost?: (request: UpsertHostRequest) => Promise<HostRecord>;
       removeHost?: (request: RemoveHostRequest) => Promise<void>;
       reorderHosts?: (request: ReorderHostsRequest) => Promise<void>;
@@ -202,13 +211,15 @@ declare global {
       sftpConnect?: (request: SftpConnectRequest) => Promise<SftpConnectResponse>;
       sftpDisconnect?: (request: SftpDisconnectRequest) => Promise<void>;
       sftpList?: (request: SftpListRequest) => Promise<SftpListResponse>;
-      sftpStat?: (request: SftpStatRequest) => Promise<SftpEntry>;
+      sftpStat?: (request: SftpStatRequest) => Promise<SftpEntry | null>;
       sftpChmod?: (request: SftpChmodRequest) => Promise<void>;
       sftpMkdir?: (request: SftpMkdirRequest) => Promise<void>;
       sftpRename?: (request: SftpRenameRequest) => Promise<void>;
       sftpCopy?: (request: SftpCopyRequest) => Promise<void>;
+      sftpExtractArchive?: (request: SftpExtractArchiveRequest) => Promise<void>;
       sftpDelete?: (request: SftpDeleteRequest) => Promise<void>;
       sftpDeleteWithBackup?: (request: SftpDeleteWithBackupRequest) => Promise<SftpDeleteWithBackupResponse>;
+      sftpDeleteWithBackupCancel?: (request: SftpDeleteWithBackupCancelRequest) => Promise<void>;
       sftpRestoreDeleteBackup?: (request: SftpRestoreDeleteBackupRequest) => Promise<TransferJob[]>;
       sftpOperationLogsList?: (request: { hostId: string }) => Promise<SftpOperationLog[]>;
       sftpOperationLogAppend?: (request: { hostId: string; log: SftpOperationLog }) => Promise<void>;
@@ -235,7 +246,7 @@ declare global {
       fsShowSaveDialog?: (options?: { defaultPath?: string; filters?: Array<{ name: string; extensions: string[] }> }) => Promise<string | null>;
       fsShowOpenDialog?: (options?: { title?: string; defaultPath?: string; filters?: Array<{ name: string; extensions: string[] }>; directory?: boolean }) => Promise<string | null>;
       fsOpenItem?: (request: { path: string }) => Promise<void>;
-      fsOpenTerminalDirectory?: (request: { kind: "logs" | "recordings"; path?: string }) => Promise<void>;
+      fsOpenTerminalDirectory?: (request: { kind: "logs" | "recordings" | "sftp-delete-backups"; path?: string }) => Promise<void>;
       fsShowInFolder?: (request: { path: string }) => Promise<void>;
       fsTrash?: (request: { path: string }) => Promise<void>;
       fsRename?: (request: { oldPath: string; newPath: string }) => Promise<void>;
@@ -341,6 +352,7 @@ declare global {
       sftpStartNativeDragOut?: (request: SftpDragOutRequest) => void;
       tmuxProbe?: (request: { hostId: string }) => Promise<{ sessions: Array<{ name: string; windowCount: number; createdAt: string; attached: boolean }> }>;
       setAppTheme?: (theme: "light" | "dark") => Promise<void>;
+      setAppMenuLocale?: (locale: "en" | "zh-CN") => Promise<void>;
       onCloseConfirmation?: (listener: (event: { count: number }) => void) => () => void;
       respondToCloseConfirmation?: (shouldClose: boolean) => void;
       checkForUpdates?: () => Promise<void>;

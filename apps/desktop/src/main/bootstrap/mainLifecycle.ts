@@ -155,6 +155,9 @@ export function createMainProcessLifecycle(
       emitUpdateState: (event: unknown) => {
         sendToMainWindow(ipcChannels.update.state, event);
       },
+      emitProjectLog: (event: unknown) => {
+        sendToMainWindow(ipcChannels.projectLogs.event, event);
+      },
     });
     hostMonitor = deps.createHostMonitor();
 

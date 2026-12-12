@@ -79,6 +79,18 @@ describe("SFTP schemas", () => {
       ]
     });
     expect(result.success).toBe(true);
+    if (result.success) {
+      expect(result.data.fileConcurrency).toBe(3);
+    }
+  });
+
+  it("accepts a configured number of parallel files", () => {
+    const result = sftpTransferStartRequestSchema.safeParse({
+      sftpSessionId: "sftp-1",
+      operations: [{ type: "download", localPath: "C:\\file", remotePath: "/file", isDirectory: false }],
+      fileConcurrency: 4
+    });
+    expect(result.success).toBe(true);
   });
 
   it("validates transfer-progress event", () => {

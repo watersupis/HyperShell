@@ -18,6 +18,7 @@ export interface TransferStoreState {
   attentionCount: number;
   conflictIds: ReadonlySet<string>;
   panelOpen: boolean;
+  currentGroupId: string | null;
   filter: TransferFilter;
   setTransfers: (transfers: TransferJob[]) => void;
   updateTransfer: (transferId: string, update: Partial<TransferJob>) => void;
@@ -25,6 +26,7 @@ export interface TransferStoreState {
   clearConflict: (transferId: string) => void;
   setFilter: (filter: TransferFilter) => void;
   setPanelOpen: (open: boolean) => void;
+  setCurrentGroupId: (groupId: string | null) => void;
 }
 
 function deriveActiveCount(transfers: TransferJob[]): number {
@@ -88,6 +90,7 @@ export function createTransferStore(): StoreApi<TransferStoreState> {
     attentionCount: 0,
     conflictIds: new Set<string>(),
     panelOpen: false,
+    currentGroupId: null,
     filter: "all",
 
     setTransfers: (transfers) =>
@@ -150,7 +153,8 @@ export function createTransferStore(): StoreApi<TransferStoreState> {
       }),
 
     setFilter: (filter) => set({ filter }),
-    setPanelOpen: (panelOpen) => set({ panelOpen })
+    setPanelOpen: (panelOpen) => set({ panelOpen }),
+    setCurrentGroupId: (currentGroupId) => set({ currentGroupId })
   }));
 }
 

@@ -82,11 +82,12 @@ export function ContextMenu({ x, y, actions, onClose }: ContextMenuProps) {
                 : "text-text-primary hover:bg-base-700/80",
             ].join(" ")}
           >
-            {item.icon !== undefined && (
-              <span className="flex h-4 w-4 shrink-0 items-center justify-center">
-                {item.icon}
-              </span>
-            )}
+            <span
+              aria-hidden={item.icon === undefined ? true : undefined}
+              className="flex h-4 w-6 shrink-0 items-center justify-center border-r border-border/70 pr-2"
+            >
+              {item.icon}
+            </span>
             <span className="flex-1">{item.label}</span>
             {item.shortcut !== undefined && (
               <span className="ml-auto min-w-16 shrink-0 text-right font-mono text-xs text-text-muted">

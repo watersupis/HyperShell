@@ -7,5 +7,10 @@ export function SftpEditorWindow({ context, host }: PluginWindowRendererProps) {
     return <main role="alert" className="p-4 text-sm text-danger">Missing SFTP session context.</main>;
   }
 
-  return <EditorApp sftpSessionId={sftpSessionId} host={host} />;
+  const initialPayload = context.initialPayload;
+  const initialRemotePath = initialPayload && typeof initialPayload === "object" && "remotePath" in initialPayload
+    && typeof initialPayload.remotePath === "string"
+    ? initialPayload.remotePath
+    : undefined;
+  return <EditorApp sftpSessionId={sftpSessionId} host={host} initialRemotePath={initialRemotePath} />;
 }

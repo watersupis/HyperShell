@@ -110,6 +110,16 @@ function TabTooltip({
   );
 }
 
+function SplitDirectionIcon({ direction }: { direction: "horizontal" | "vertical" }) {
+  return (
+    <svg aria-hidden="true" viewBox="0 0 16 16" className="size-4" fill="none" stroke="currentColor" strokeWidth="1.25">
+      <rect x="1.5" y="2" width="13" height="12" rx="1.5" />
+      {direction === "horizontal" ? <path d="M8 2v12" /> : <path d="M1.5 8h13" />}
+      <path d={direction === "horizontal" ? "M4.5 5h1M10.5 11h1" : "M4.5 5h1M10.5 5h1"} fill="currentColor" strokeLinecap="round" />
+    </svg>
+  );
+}
+
 function SortableTab({
   tab,
   paneId,
@@ -402,7 +412,7 @@ export function TabBar({
             })),
           ]
         : [],
-    [colorMenu, hostColors, onSetHostColor, selectedColor, t, updateTabTitleColor]
+    [colorMenu, onSetHostColor, selectedColor, t, updateTabTitleColor]
   );
   const tabMenuActions = useMemo<ContextMenuAction[]>(() => {
     if (!tabMenu) return [];
@@ -416,8 +426,16 @@ export function TabBar({
         disabled: tabIndex < 0 || tabIndex === tabs.length - 1,
       },
       { label: "split-separator", action: () => {}, separator: true },
-      { label: t("Split Right"), action: () => onSplit(tabMenu.sessionId, "horizontal") },
-      { label: t("Split Down"), action: () => onSplit(tabMenu.sessionId, "vertical") },
+      {
+        label: t("Split Right"),
+        action: () => onSplit(tabMenu.sessionId, "horizontal"),
+        icon: <SplitDirectionIcon direction="horizontal" />,
+      },
+      {
+        label: t("Split Down"),
+        action: () => onSplit(tabMenu.sessionId, "vertical"),
+        icon: <SplitDirectionIcon direction="vertical" />,
+      },
       ...panes.filter((pane) => pane.paneId !== currentPaneId).map((pane) => ({
         label: `${t("Move to Pane")} ${panes.indexOf(pane) + 1}`,
         action: () => onMoveToPane(tabMenu.sessionId, pane.paneId),

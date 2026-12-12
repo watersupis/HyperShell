@@ -16,6 +16,7 @@ describe("ActivityBar", () => {
   it("exposes host navigation state and global actions", async () => {
     const onToggleSidebar = vi.fn();
     const onQuickConnect = vi.fn();
+    const onOpenProjectLogs = vi.fn();
     const onOpenSettings = vi.fn();
     const onOpenPlugin = vi.fn();
     pluginsList.mockResolvedValue([{
@@ -33,6 +34,8 @@ describe("ActivityBar", () => {
         sidebarOpen
         onToggleSidebar={onToggleSidebar}
         onQuickConnect={onQuickConnect}
+        onOpenProjectLogs={onOpenProjectLogs}
+        projectLogsOpen={false}
         onOpenSettings={onOpenSettings}
         onOpenPlugin={onOpenPlugin}
       />
@@ -42,6 +45,7 @@ describe("ActivityBar", () => {
     const hostsButton = screen.getByRole("button", { name: "Hosts" });
     const pluginManagerButton = screen.getByRole("button", { name: "Plugin Manager" });
     const workspacesButton = screen.getByRole("button", { name: "Workspaces" });
+    const projectLogsButton = screen.getByRole("button", { name: "Logs" });
     const hostMonitorButton = await screen.findByRole("button", { name: "Host Monitor" });
     expect(hostMonitorButton.querySelector("svg path")?.getAttribute("d")).toBe("M2 12h3l2-8 4 16 2-8h5");
     const quickConnectButton = screen.getByRole("button", { name: "Quick Connect (Ctrl+K)" });
@@ -53,9 +57,11 @@ describe("ActivityBar", () => {
     expect(workspacesButton.querySelector("svg")?.getAttribute("width")).toBe("18");
     expect(workspacesButton.compareDocumentPosition(hostMonitorButton) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(hostMonitorButton.compareDocumentPosition(pluginManagerButton) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(pluginManagerButton.compareDocumentPosition(settingsButton) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(pluginManagerButton.compareDocumentPosition(projectLogsButton) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(projectLogsButton.compareDocumentPosition(settingsButton) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 
     fireEvent.click(hostsButton);
+    fireEvent.click(projectLogsButton);
     fireEvent.click(screen.getByRole("button", { name: "Quick Connect (Ctrl+K)" }));
     fireEvent.click(screen.getByRole("button", { name: "Settings" }));
     fireEvent.click(hostMonitorButton);
@@ -63,6 +69,7 @@ describe("ActivityBar", () => {
     expect(activityBar.contains(hostsButton)).toBe(true);
     expect(onToggleSidebar).toHaveBeenCalledOnce();
     expect(onQuickConnect).toHaveBeenCalledOnce();
+    expect(onOpenProjectLogs).toHaveBeenCalledOnce();
     expect(onOpenSettings).toHaveBeenCalledOnce();
     await waitFor(() => expect(onOpenPlugin).toHaveBeenCalledWith(
       "com.hypershell.host-monitor",

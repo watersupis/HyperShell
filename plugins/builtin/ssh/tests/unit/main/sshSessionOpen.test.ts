@@ -77,4 +77,26 @@ describe("SSH session-open preparation", () => {
       autoReconnect: false, maxReconnectAttempts: 5, reconnectBaseInterval: 1,
     });
   });
+
+  it("builds a quoted startupCommand when sftpWorkingDirectory is provided", async () => {
+    const services = createServices();
+    const prepared = await createSshSessionOpenPreparer(services)({
+      ...request,
+      pluginData: { sftpWorkingDirectory: "/var/log/app's dir" },
+    });
+
+    expect(prepared.input?.startupCommand).toBe(
+      `cd -- '/var/log/app'\\''s dir'; exec "$SHELL" -l`,
+    );
+  });
+
+  it("ignores blank sftpWorkingDirectory values", async () => {
+    const services = createServices();
+    const prepared = await createSshSessionOpenPreparer(services)({
+      ...request,
+      pluginData: { sftpWorkingDirectory: "   " },
+    });
+
+    expect(prepared.input?.startupCommand).toBeUndefined();
+  });
 });

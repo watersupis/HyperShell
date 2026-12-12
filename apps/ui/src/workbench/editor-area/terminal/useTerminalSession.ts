@@ -21,7 +21,7 @@ import {
   getTerminalFontSizeAction,
 } from "./terminalFontSize";
 import { TERMINAL_UNICODE_VERSION } from "./terminalUnicode";
-import { loadOptionalWebglRenderer } from "./optionalWebglRenderer";
+import { attachOptionalWebglRenderer } from "./optionalWebglRenderer";
 import { installTerminalRepaintGuard } from "./terminalRepaintGuard";
 import { createConptyResyncWiggle, type ConptyResyncWiggle } from "./conptyResyncWiggle";
 import { createConptyResizeScheduler, type ConptyResizeScheduler } from "./conptyResizeScheduler";
@@ -38,6 +38,7 @@ import {
 } from "./terminalSessionModel";
 import { parseOsc7WorkingDirectory, sanitizeTitle } from "./titleSanitizer";
 import { loadCommandSuggestions, type CommandLibraryEntry } from "./commandLibrary";
+import { appendProjectLog } from "../../logs/projectLogStore";
 
 export type { TerminalSessionState } from "./terminalSessionModel";
 
@@ -46,6 +47,7 @@ export interface UseTerminalSessionInput {
   profileId: string;
   sessionId?: string;
   autoConnect?: boolean;
+  isVisible?: boolean;
   telnetOptions?: { hostname: string; port: number; mode: "telnet" | "raw"; terminalType?: string };
   tmuxAttachTarget?: string;
   sessionOpenData?: Record<string, unknown>;
@@ -112,6 +114,10 @@ function isTerminalSessionState(value: string): value is TerminalSessionState {
   return terminalSessionStates.has(value as TerminalSessionState);
 }
 
+function localizedLogText(key: string): string {
+  return translate(key, localizationStore.getState().locale);
+}
+
 export function useTerminalSession(
   input: UseTerminalSessionInput
 ): UseTerminalSessionResult {
@@ -159,6 +165,7 @@ export function useTerminalSession(
     input.sessionId ? "connecting" : "idle"
   );
   const stateRef = useRef<TerminalSessionState>(input.sessionId ? "connecting" : "idle");
+  const connectionStartedAtRef = useRef<number | null>(null);
   const idleDisconnectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const reconnectPromptShownRef = useRef(false);
   const reconnectRef = useRef<() => void>(() => {});
@@ -223,8 +230,26 @@ export function useTerminalSession(
       return;
     }
 
+    const previousState = stateRef.current;
     stateRef.current = nextState;
     setState(nextState);
+
+    if (previousState !== nextState || (nextState === "connecting" && connectionStartedAtRef.current === null)) {
+      const sessionId = sessionIdRef.current ?? "pending";
+      const identity = `${input.transport} profile=${input.profileId} session=${sessionId}`;
+      if (nextState === "connecting") {
+        connectionStartedAtRef.current = Date.now();
+        appendProjectLog("info", "session", `${localizedLogText("Connection started")}: ${identity}`);
+      }
+      if (previousState !== nextState && nextState === "connected") {
+        const elapsed = connectionStartedAtRef.current === null ? "" : ` (${localizedLogText("Duration")}: ${Date.now() - connectionStartedAtRef.current} ms)`;
+        appendProjectLog("info", "session", `${localizedLogText("Connection established")}: ${identity}${elapsed}`);
+      } else if (previousState !== nextState && nextState === "failed") {
+        appendProjectLog("error", "session", `${localizedLogText("Connection failed")}: ${identity}`);
+      } else if (previousState !== nextState && nextState === "disconnected" && previousState !== "idle") {
+        appendProjectLog("info", "session", `${localizedLogText("Connection ended")}: ${identity}`);
+      }
+    }
 
     if (nextState === "connected") {
       reconnectPromptShownRef.current = false;
@@ -245,7 +270,7 @@ export function useTerminalSession(
     if (sessionId) {
       sessionStateStore.getState().setSessionState(sessionId, nextState);
     }
-  }, []);
+  }, [input.profileId, input.transport]);
 
   const clearIdleDisconnectTimer = useCallback(() => {
     if (idleDisconnectTimerRef.current) {
@@ -418,11 +443,22 @@ export function useTerminalSession(
     }
 
     if (effect.processTitle !== undefined && sessionIdRef.current) {
+      const sessionId = sessionIdRef.current;
+      const nextTitle = effect.processTitle === null ? null : sanitizeTitle(effect.processTitle);
+      const previousTitle = layoutStore.getState().tabs.find((tab) => tab.sessionId === sessionId)?.processTitle ?? null;
+      if (nextTitle !== previousTitle) {
+        const profile = input.profileId || sessionId;
+        if (nextTitle) {
+          appendProjectLog("info", "process", `${localizedLogText(previousTitle ? "Foreground process changed" : "Foreground process detected")}: ${nextTitle} (${input.transport}, ${profile}, session=${sessionId})`);
+        } else if (previousTitle) {
+          appendProjectLog("info", "process", `${localizedLogText("Foreground process ended")}: ${previousTitle} (${input.transport}, ${profile}, session=${sessionId})`);
+        }
+      }
       layoutStore
         .getState()
         .setTabProcessTitle(
-          sessionIdRef.current,
-          effect.processTitle === null ? null : sanitizeTitle(effect.processTitle)
+          sessionId,
+          nextTitle
         );
     }
 
@@ -435,7 +471,7 @@ export function useTerminalSession(
       instance.write(effect.data);
     }
 
-  }, [resetIdleDisconnectTimer, setStateSafe, input.tmuxAttachTarget]);
+  }, [resetIdleDisconnectTimer, setStateSafe, input.profileId, input.transport, input.tmuxAttachTarget]);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -550,7 +586,6 @@ export function useTerminalSession(
       container = containerRef.current;
       if (container) {
         instance.open(container);
-        void loadOptionalWebglRenderer(instance);
         repaintGuard = installTerminalRepaintGuard(instance);
         applyTerminalBackground(opts.theme?.background ?? "#07111f");
         try { addon.fit(); } catch { /* container may not have dimensions yet */ }
@@ -994,6 +1029,15 @@ export function useTerminalSession(
     applyTerminalBackground(opts.theme?.background ?? "#07111f");
     if (needsRefit) fit();
   }, [applyTerminalBackground, terminalSettings, customThemes, fit, input.fontSize]);
+
+  const isVisible = input.isVisible ?? true;
+  useEffect(() => {
+    if (!terminal || !isVisible) {
+      return;
+    }
+
+    return attachOptionalWebglRenderer(terminal);
+  }, [isVisible, terminal]);
 
   useEffect(() => {
     if (!terminal || input.autoConnect === false || sessionIdRef.current) {

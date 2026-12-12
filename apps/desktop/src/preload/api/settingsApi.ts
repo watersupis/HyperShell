@@ -12,6 +12,7 @@ import type { PreloadIpcRenderer, PreloadLogger } from "./types";
 export interface SettingsApi {
   getSetting(request: GetSettingRequest): Promise<SettingRecord | null>;
   updateSetting(request: UpdateSettingRequest): Promise<SettingRecord>;
+  setAppMenuLocale(locale: "en" | "zh-CN"): Promise<void>;
 }
 
 export function createSettingsApi(
@@ -28,6 +29,9 @@ export function createSettingsApi(
       const parsed = updateSettingRequestSchema.parse(request);
       const result = await ipcRenderer.invoke(ipcChannels.settings.update, parsed);
       return settingRecordSchema.parse(result);
+    },
+    async setAppMenuLocale(locale: "en" | "zh-CN"): Promise<void> {
+      await ipcRenderer.invoke(ipcChannels.app.setMenuLocale, locale);
     },
   };
 }

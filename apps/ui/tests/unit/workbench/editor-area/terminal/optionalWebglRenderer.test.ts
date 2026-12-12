@@ -1,7 +1,7 @@
 import type { ITerminalAddon, Terminal } from "@xterm/xterm";
 import { describe, expect, it, vi } from "vitest";
 
-import { loadOptionalWebglRenderer } from "../../../../../src/workbench/editor-area/terminal/optionalWebglRenderer";
+import { attachOptionalWebglRenderer, loadOptionalWebglRenderer } from "../../../../../src/workbench/editor-area/terminal/optionalWebglRenderer";
 
 function createFakeAddon() {
   let contextLoss: (() => void) | undefined;
@@ -49,6 +49,38 @@ describe("loadOptionalWebglRenderer", () => {
     } as unknown as Pick<Terminal, "loadAddon">;
 
     await expect(loadOptionalWebglRenderer(terminal, () => Promise.resolve(addon))).resolves.toBe(false);
+    expect(addon.dispose).toHaveBeenCalledOnce();
+  });
+});
+
+describe("attachOptionalWebglRenderer", () => {
+  it("disposes the attached addon when cleanup runs", async () => {
+    const { addon } = createFakeAddon();
+    const terminal = { loadAddon: vi.fn() } as unknown as Pick<Terminal, "loadAddon">;
+
+    const dispose = attachOptionalWebglRenderer(terminal, () => Promise.resolve(addon));
+    await Promise.resolve();
+
+    expect(terminal.loadAddon).toHaveBeenCalledWith(addon);
+    dispose();
+    expect(addon.dispose).toHaveBeenCalledOnce();
+  });
+
+  it("disposes an in-flight addon without attaching it if cancelled before resolution", async () => {
+    const { addon } = createFakeAddon();
+    const terminal = { loadAddon: vi.fn() } as unknown as Pick<Terminal, "loadAddon">;
+    let resolveAddon!: (value: typeof addon) => void;
+    const pending = new Promise<typeof addon>((resolve) => {
+      resolveAddon = resolve;
+    });
+
+    const dispose = attachOptionalWebglRenderer(terminal, () => pending);
+    dispose();
+    resolveAddon(addon);
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(terminal.loadAddon).not.toHaveBeenCalled();
     expect(addon.dispose).toHaveBeenCalledOnce();
   });
 });

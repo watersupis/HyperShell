@@ -24,6 +24,8 @@ import {
   savedSessionToLayoutTab,
 } from "../workbench/shell/session-recovery/savedSessionRestore";
 import { Sidebar } from "../workbench/primary-sidebar/Sidebar";
+import { appendProjectLog, installConsoleLogCapture } from "../workbench/logs/projectLogStore";
+import { projectLogStore } from "../workbench/logs/projectLogStore";
 const SettingsPanel = lazy(() => import("../workbench/shell/settings/SettingsPanel").then((module) => ({ default: module.SettingsPanel })));
 import { useSecondarySidebarStore } from "../workbench/plugin-runtime/secondarySidebarStore";
 import { migrateInternalWorkspaceTab } from "../workbench/plugin-runtime/internalPluginRegistry";
@@ -52,6 +54,11 @@ import { useUpdateStore } from "../workbench/shell/updates/updateStore";
 import { activateInternalPlugins, internalPlugins, getInternalPluginCommands, getInternalPluginHostEditor, getInternalPluginHostEditorContribution, getInternalPluginQuickConnectProfiles, openInternalPluginQuickConnectProfile, prepareInternalHostConnection, isPluginWorkspaceTab, canRestoreInternalSavedSession, migrateInternalPluginSettings } from "../workbench/plugin-runtime/internalPluginRegistry";
 import { InternalPluginOverlays } from "../workbench/plugin-runtime/InternalPluginOverlays";
 import { internalPluginUiHostServices } from "../workbench/plugin-runtime/internalPluginUiHostServices";
+import { localizationStore, translate } from "../workbench/shared/i18n";
+
+function localizedLogText(key: string): string {
+  return translate(key, localizationStore.getState().locale);
+}
 
 function DeferredMount({ active, children }: { active: boolean; children: ReactNode }) {
   const [hasOpened, setHasOpened] = useState(false);
@@ -87,8 +94,8 @@ async function loadTags(): Promise<TagRecord[]> {
   }
 }
 
-async function attachHostTags(hosts: HostRecord[]): Promise<HostRecord[]> {
-  if (!hasShell()) {
+async function attachHostTags(hosts: HostRecord[], availableTags?: TagRecord[]): Promise<HostRecord[]> {
+  if (!hasShell() || hosts.length === 0 || (availableTags && availableTags.length === 0)) {
     return hosts.map((host) => ({
       ...host,
       tagIds: host.tagIds ?? [],
@@ -156,6 +163,23 @@ function useAppTheme() {
 }
 
 function MainApp() {
+  useEffect(() => {
+    const uninstall = installConsoleLogCapture();
+    appendProjectLog("info", "application", localizedLogText("Main interface started"));
+    return uninstall;
+  }, []);
+  useEffect(() => {
+    if (!hasShell()) return;
+    try {
+      const shell = getShell();
+      const clearRevision = projectLogStore.getState().clearRevision;
+      const unsubscribe = shell.onProjectLog((entry) => projectLogStore.getState().upsert(entry));
+      void shell.projectLogsList({ limit: 2000 }).then((entries) => projectLogStore.getState().merge(entries, clearRevision)).catch(() => {});
+      return unsubscribe;
+    } catch {
+      return;
+    }
+  }, []);
   const t = (key: string) => internalPluginUiHostServices.i18n.translate(key, internalPluginUiHostServices.i18n.getLocale());
   const [hosts, setHosts] = useState<HostRecord[]>([]);
   const [tags, setTags] = useState<TagRecord[]>([]);
@@ -250,7 +274,8 @@ function MainApp() {
     void Promise.all([
       getShell().internalPluginsList(),
       settingsStore.getState().load(),
-    ]).then(async ([plugins]) => {
+      getShell().pluginsList().catch(() => []),
+    ]).then(async ([plugins, _settings, externalPlugins]) => {
       if (cancelled) return;
       const settings = settingsStore.getState().settings;
       const currentMigrationState = {
@@ -267,8 +292,17 @@ function MainApp() {
       const enabled = new Set(plugins.filter((plugin) => plugin.enabled).map((plugin) => plugin.id));
       setEnabledInternalPluginIds(enabled);
       deactivatePlugins = activateInternalPlugins(enabled);
+      const pluginDetails = internalPlugins
+        .filter((plugin) => enabled.has(plugin.id))
+        .map((plugin) => `${localizedLogText("Built-in")}: ${plugin.title} (${plugin.id})`);
+      const externalPluginDetails = externalPlugins
+        .filter((plugin) => plugin.enabled)
+        .map((plugin) => `${localizedLogText("External")}: ${plugin.manifest.name} (${plugin.manifest.id})`);
+      const loadedPlugins = [...pluginDetails, ...externalPluginDetails];
+      appendProjectLog("info", "plugins", `${localizedLogText("Plugin loading ready")}: ${loadedPlugins.length ? loadedPlugins.join("; ") : localizedLogText("None")}`);
     }).catch((error) => {
       console.warn("[hypershell] failed loading built-in plugin states:", error);
+      appendProjectLog("error", "plugins", `${localizedLogText("Failed to load plugin states")}:`, error);
     });
 
     return () => {
@@ -282,7 +316,7 @@ function MainApp() {
 
     void Promise.all([loadHosts(hostEditorContribution?.mapRecord), loadTags()]).then(
       async ([h, loadedTags]) => {
-        const hostsWithTags = await attachHostTags(h);
+        const hostsWithTags = await attachHostTags(h, loadedTags);
         if (cancelled) {
           return;
         }
@@ -337,7 +371,7 @@ function MainApp() {
     const unsubscribe = internalPluginUiHostServices.hostManagement.hosts.subscribeChanged(() => {
       void Promise.all([loadHosts(hostEditorContribution?.mapRecord), loadTags()]).then(async ([loadedHosts, loadedTags]) => {
         if (cancelled) return;
-        setHosts(await attachHostTags(loadedHosts));
+        setHosts(await attachHostTags(loadedHosts, loadedTags));
         setTags(loadedTags);
       });
     });
@@ -348,16 +382,37 @@ function MainApp() {
     };
   }, [hostEditorContribution]);
 
+  const [overlaysReady, setOverlaysReady] = useState(false);
+
+  useEffect(() => {
+    const win = window as Window & {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+      cancelIdleCallback?: (handle: number) => void;
+    };
+    if (typeof win.requestIdleCallback === "function") {
+      const handle = win.requestIdleCallback(() => setOverlaysReady(true), { timeout: 600 });
+      return () => win.cancelIdleCallback?.(handle);
+    }
+    const timer = window.setTimeout(() => setOverlaysReady(true), 150);
+    return () => window.clearTimeout(timer);
+  }, []);
+
   useEffect(() => {
     const store = useUpdateStore.getState();
-    void store.refresh();
+    const refreshTimer = window.setTimeout(() => {
+      void store.refresh();
+    }, 1500);
 
     if (!hasShell()) {
-      return;
+      return () => window.clearTimeout(refreshTimer);
     }
-    return getShell().onUpdateState((state) => {
+    const unsubscribe = getShell().onUpdateState((state) => {
       useUpdateStore.getState().applyState(state);
     });
+    return () => {
+      window.clearTimeout(refreshTimer);
+      unsubscribe();
+    };
   }, []);
 
   // Auto-save workspace on window close
@@ -790,6 +845,14 @@ function MainApp() {
         ) : null}
         onCloseSecondarySidebar={closeSecondarySidebar}
         onQuickConnect={() => setIsQuickConnectOpen(true)}
+        onOpenProjectLogs={() => {
+          const sessionId = "hypershell:project-logs";
+          const current = layoutStore.getState();
+          const pane = current.panes.find((item) => item.tabSessionIds.includes(sessionId));
+          if (pane) current.activateTab(sessionId, pane.paneId);
+          else current.openTab({ sessionId, tabKey: sessionId, title: t("Logs"), type: "project-logs" });
+        }}
+        projectLogsOpen={useStore(layoutStore, (state) => state.activeSessionId === "hypershell:project-logs")}
         onOpenSettings={() => setSettingsOpen(true)}
         onOpenPlugin={(pluginId, placement, title) => openPlugin(pluginId, placement, undefined, title)}
         onOpenWorkspaceTargets={openWorkspaceTargets}
@@ -820,11 +883,11 @@ function MainApp() {
       >
         <div className="relative flex min-h-0 flex-1 flex-col">
           <Workspace
-            onConnectSsh={connectSshAdHoc}
-            enabledInternalPluginIds={enabledInternalPluginIds}
-            hosts={hosts}
-            onSetHostColor={setWorkspaceHostColor}
-          />
+              onConnectSsh={connectSshAdHoc}
+              enabledInternalPluginIds={enabledInternalPluginIds}
+              hosts={hosts}
+              onSetHostColor={setWorkspaceHostColor}
+            />
         </div>
       </AppShell>
 
@@ -927,7 +990,7 @@ function MainApp() {
         />
       </DeferredMount>
 
-      <InternalPluginOverlays enabledPluginIds={enabledInternalPluginIds} />
+      {overlaysReady && <InternalPluginOverlays enabledPluginIds={enabledInternalPluginIds} />}
 
       <Toaster
         position="bottom-right"

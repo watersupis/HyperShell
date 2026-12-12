@@ -8,7 +8,8 @@ import { renderWithSftpHost } from "../testUtils";
 describe("TransferConflictActions", () => {
   it("offers every resolution and reports which was chosen", async () => {
     const onResolve = vi.fn();
-    renderWithSftpHost(<TransferConflictActions transferId="t1" onResolve={onResolve} />);
+    const onCancel = vi.fn();
+    renderWithSftpHost(<TransferConflictActions transferId="t1" onResolve={onResolve} onCancel={onCancel} />);
 
     await userEvent.click(screen.getByRole("button", { name: "Overwrite" }));
     expect(onResolve).toHaveBeenCalledWith("t1", "overwrite", false);
@@ -18,11 +19,15 @@ describe("TransferConflictActions", () => {
 
     await userEvent.click(screen.getByRole("button", { name: "Rename" }));
     expect(onResolve).toHaveBeenCalledWith("t1", "rename", false);
+
+    await userEvent.click(screen.getByRole("button", { name: "Cancel transfer" }));
+    expect(onCancel).toHaveBeenCalledWith("t1");
   });
 
   it("marks the apply-to-all variants distinctly", async () => {
     const onResolve = vi.fn();
-    renderWithSftpHost(<TransferConflictActions transferId="t1" onResolve={onResolve} />);
+    const onCancel = vi.fn();
+    renderWithSftpHost(<TransferConflictActions transferId="t1" onResolve={onResolve} onCancel={onCancel} />);
 
     await userEvent.click(screen.getByRole("button", { name: "Overwrite all" }));
     expect(onResolve).toHaveBeenCalledWith("t1", "overwrite", true);

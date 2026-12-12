@@ -21,6 +21,7 @@ function createContext(grantedPermissions: readonly PluginPermission[] = ["hosts
     grantedPermissions,
     registrations: { registerCommand: () => ({ dispose() {} }), registerView: () => ({ dispose() {} }), registerSecondarySidebarHeader: () => ({ dispose() {} }) },
     host: {} as PluginHostApi,
+    logger: { debug() {}, info() {}, warn() {}, error() {} },
   };
 }
 

@@ -172,6 +172,13 @@ export const loggingChannels = {
   getState: "logging:get-state",
 } as const;
 
+export const projectLogChannels = {
+  append: "project-logs:append",
+  list: "project-logs:list",
+  clear: "project-logs:clear",
+  event: "project-logs:event",
+} as const;
+
 export const recordingChannels = {
   start: "recording:start",
   stop: "recording:stop",
@@ -201,6 +208,7 @@ export const tmuxChannels = {
 
 export const appChannels = {
   setTheme: "app:set-theme",
+  setMenuLocale: "app:set-menu-locale",
   closeConfirmation: "app:close-confirmation",
   closeConfirmationResponse: "app:close-confirmation-response",
 } as const;
@@ -237,6 +245,7 @@ export const ipcChannels = {
   plugins: pluginChannels,
   internalPlugins: internalPluginChannels,
   logging: loggingChannels,
+  projectLogs: projectLogChannels,
   recording: recordingChannels,
   hostFingerprint: hostFingerprintChannels,
   backup: backupChannels,

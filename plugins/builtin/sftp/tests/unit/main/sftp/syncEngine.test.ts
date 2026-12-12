@@ -338,6 +338,7 @@ describe("local-to-remote sync", () => {
       writeFileSync(path.join(localPath, "notes.txt.hypershell-sync-0123456789ab.tmp"), "partial");
       writeFileSync(path.join(localPath, ".notes.txt.hypershell-upload.tmp"), "partial");
       writeFileSync(path.join(localPath, ".notes.txt.hypershell-0123456789ab.tmp"), "partial");
+      writeFileSync(path.join(localPath, ".notes.txt.hypershell-upload-0123456789ab.manifest"), "{} ");
 
       await engine.runOnce(startUpload(engine, transport, localPath));
 
