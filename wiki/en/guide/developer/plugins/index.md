@@ -12,12 +12,13 @@ HyperShell external plugins are installed as `.hspkg` packages. They use `@hyper
 
 ```powershell
 pnpm install
-pnpm --filter @hypershell/plugin-my-tool build
 pnpm plugin:pack -- plugins/external/my-tool
+# Or rebuild and package all external plugins (skips unchanged versions)
+pnpm plugin:pack:all
 pnpm --filter @hypershell/desktop dev
 ```
 
-Install the generated `.hspkg`, review permissions in **Settings > Plugins**, and verify the actual view. Source edits do not hot-reload the installed package; rebuild, package, and install/update it.
+Packages are written to the unified `plugins/.packages/<id>-<version>.hspkg` directory. Install the generated `.hspkg`, review permissions in **Settings > Plugins**, and verify the actual view. Source edits do not hot-reload the installed package; bump the version (or pass `-- --force`) and rebuild, package, and install/update it.
 
 ## Implementation and acceptance
 

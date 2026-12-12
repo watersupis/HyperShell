@@ -43,23 +43,13 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          shopt -s nullglob
-          manifests=(plugins/external/*/plugin.json)
-          if ((${#manifests[@]} == 0)); then
-            echo 'No external plugin manifests found.' >&2
-            exit 1
-          fi
-          for manifest in "${manifests[@]}"; do
-            plugin_dir="${manifest%/plugin.json}"
-            echo "Packaging ${plugin_dir}"
-            pnpm plugin:pack -- "$plugin_dir"
-          done
+          pnpm plugin:pack:all -- --force
 
       - name: Upload plugin packages
         uses: actions/upload-artifact@v4
         with:
           name: hypershell-external-plugins-${{ github.run_id }}
-          path: plugins/external/*/.packages/*.hspkg
+          path: plugins/.packages/*.hspkg
           include-hidden-files: true
           if-no-files-found: error
           retention-days: 30
@@ -74,7 +64,7 @@ jobs:
           set -euo pipefail
           gh release create "$TAG" --generate-notes --title "$TAG" || true
           shopt -s nullglob
-          packages=(plugins/external/*/.packages/*.hspkg)
+          packages=(plugins/.packages/*.hspkg)
           if ((${#packages[@]} == 0)); then
             echo 'No plugin packages were generated.' >&2
             exit 1

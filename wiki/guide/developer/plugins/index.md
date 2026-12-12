@@ -12,12 +12,13 @@ HyperShell 外置插件以 `.hspkg` 安装，通过 `@hypershell/plugin-api` 注
 
 ```powershell
 pnpm install
-pnpm --filter @hypershell/plugin-my-tool build
 pnpm plugin:pack -- plugins/external/my-tool
+# 或批量重构并打包所有外置插件（按版本号增量跳过未变更插件）
+pnpm plugin:pack:all
 pnpm --filter @hypershell/desktop dev
 ```
 
-安装生成的 `.hspkg` 后，在“设置 > 插件”审阅权限并验证实际视图。修改源码不会热更新已安装包，需要重新构建、打包并安装/更新。
+打包产物统一输出到 `plugins/.packages/<id>-<version>.hspkg`。安装生成的 `.hspkg` 后，在“设置 > 插件”审阅权限并验证实际视图。修改源码不会热更新已安装包，需要递增版本号或使用 `--force` 重新构建、打包并安装/更新。
 
 ## 插件实现与验收
 
@@ -26,8 +27,9 @@ pnpm --filter @hypershell/desktop dev
 打包后的插件需要在桌面应用中安装验证，至少检查权限拒绝、视图关闭、卸载清理和非法输入：
 
 ```powershell
-pnpm --filter @hypershell/plugin-my-tool build
 pnpm plugin:pack -- plugins/external/my-tool
+# 或一次打包所有版本号变更的外置插件
+pnpm plugin:pack:all
 ```
 
 安装校验通过不代表插件业务已实现；SHA-256 清单用于完整性检查，不等于发布者数字签名。插件契约以 [API 与插槽参考](../plugin-api) 及 `packages/plugin-api/` 为准。

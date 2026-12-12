@@ -41,11 +41,17 @@ If Node tests then fail to load `better-sqlite3`, rebuild it for the Node runtim
 ## Package a plugin
 
 ```powershell
-pnpm --filter @hypershell/plugin-my-tool build
+# Package a single external plugin
 pnpm plugin:pack -- plugins/external/my-tool
+
+# Rebuild and package all external plugins (skips plugins whose version already exists)
+pnpm plugin:pack:all
+
+# Force repackaging all external plugins
+pnpm plugin:pack:all -- --force
 ```
 
-The `.hspkg` is written under the plugin's `.packages/` directory. Install it in the desktop app and verify permissions, views, invalid input, and cleanup after uninstall. A successful build alone does not prove an installed plugin works.
+All `.hspkg` archives are written to the unified `plugins/.packages/<id>-<version>.hspkg` directory (older `.hspkg` files for the same plugin ID are automatically cleaned up when a new version is packaged). Install it in the desktop app and verify permissions, views, invalid input, and cleanup after uninstall. A successful build alone does not prove an installed plugin works.
 
 ## Desktop release builds
 

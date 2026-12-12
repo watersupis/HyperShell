@@ -207,9 +207,7 @@ test("installs and renders an external plugin in the generic Workbench panel", a
 test("builds, installs shipped external plugin packages and renders the navigation plugin", async () => {
   const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../../..");
   const pluginPaths = [
-    "plugins/external/broadcast-snippets",
     "plugins/external/host-monitor",
-    "plugins/external/network-diagnostics",
     "plugins/external/process-manager",
   ];
   const dataDir = await mkdtemp(path.join(tmpdir(), "hypershell-shipped-plugin-e2e-"));

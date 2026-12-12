@@ -29,10 +29,11 @@ HyperShell 将 SSH 主机、终端会话、文件传输和运维工具整合在�
 
 ## 功能
 
-- 管理 SSH 主机，并在标签页或分屏中打开会话。
-- 组织多会话工作区，在终端之间快速切换。
-- 按需启用 SFTP、本地终端、串口、SSH 隧道和会话录制等内置功能。
-- 通过声明式 API 和权限扩展内置及外置插件。
+- 管理 SSH 主机，并在标签页或分屏中打开会话，支持快速连接（`Ctrl+K`）与异常退出后的会话恢复。
+- 组织多会话工作区并在终端之间快速切换；后台标签页自动释放 WebGL 上下文，降低多会话内存占用。
+- 按需启用 SFTP（双窗格传输、冲突处理、压缩包解压、远程文件编辑及右键**在此处打开终端**）、本地终端、串口、SSH 隧道和会话录制等内置功能。
+- 内置统一**日志**视图，集中查看应用、会话与插件运行日志。
+- 通过声明式 API 和最小权限模型扩展内置及外置 `.hspkg` 插件。
 - 安装外置主机监控，以及远程进程、端口和 Docker 管理插件。
 - 使用快捷指令中心管理命令知识、个人快捷指令，并向多个终端广播输入。
 
@@ -73,6 +74,25 @@ pnpm --filter @hypershell/desktop run test:e2e
 ```
 
 可使用 `pnpm release:windows:unsigned`、`pnpm release:mac:unsigned` 或 `pnpm release:linux:unsigned` 构建未签名的桌面安装包。平台要求、Electron E2E、插件打包和发布检查见[构建、测试与打包](https://watersupis.github.io/HyperShell/guide/developer/build-test)。
+
+常用开发入口：`pnpm dev` 构建并启动桌面应用，`pnpm start` 启动已构建的应用，`pnpm build` 构建所有 workspace，`pnpm build:desktop` 构建桌面应用。平台打包可用 `pnpm package:windows`、`pnpm package:mac` 或 `pnpm package:linux`；如需生成 Windows 的 `win-unpacked` 目录，运行 `pnpm package:windows:dir`。
+
+### 插件打包
+
+所有外置插件包统一输出到 `plugins/.packages/` 目录，文件名为 `<plugin-id>-<version>.hspkg`：
+
+```powershell
+# 打包单个外置插件
+pnpm plugin:pack -- plugins/external/<plugin-name>
+
+# 重构并打包所有外置插件（按版本号增量跳过未变更的插件）
+pnpm plugin:pack:all
+
+# 强制重新打包所有外置插件
+pnpm plugin:pack:all -- --force
+```
+
+准备发布工件后，运行 `pnpm release:manifest` 生成校验清单，再设置 `GH_TOKEN` 和 `RELEASE_TAG=v版本号` 执行 `pnpm release:publish` 上传到 GitHub Release；发布脚本要求标签与仓库版本一致。
 
 ## 文档
 

@@ -41,11 +41,17 @@ pnpm --filter @hypershell/desktop run test:e2e
 ## 插件打包
 
 ```powershell
-pnpm --filter @hypershell/plugin-my-tool build
+# 打包单个外置插件
 pnpm plugin:pack -- plugins/external/my-tool
+
+# 重构并打包所有外置插件（如果目标版本号对应的 .hspkg 已存在则自动跳过）
+pnpm plugin:pack:all
+
+# 强制重新打包所有外置插件
+pnpm plugin:pack:all -- --force
 ```
 
-`.hspkg` 输出到插件目录的 `.packages/`。在桌面应用中安装该包，核对授权、视图注册、错误输入和卸载清理；仅 build 成功不代表安装运行通过。
+所有外置插件的 `.hspkg` 统一输出到仓库根目录的 `plugins/.packages/<id>-<version>.hspkg`（升级版本号重新打包时会自动清理同插件 ID 的旧版本包）。在桌面应用中安装该包，核对授权、视图注册、错误输入和卸载清理；仅 build 成功不代表安装运行通过。
 
 ## 桌面应用发布构建
 
