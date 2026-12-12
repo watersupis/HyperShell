@@ -99,6 +99,7 @@ function SortableLocalItem({
         onClick={() => onSelect(profile)}
         onDoubleClick={() => profile.isAvailable && onConnect(profile)}
         aria-pressed={selected}
+        aria-disabled={!profile.isAvailable}
         aria-label={profile.name}
         className={`relative flex min-w-0 flex-1 touch-none cursor-grab items-center gap-2.5 rounded-md border-l-2 px-2 py-1.5 text-left text-sm transition-all duration-150 active:cursor-grabbing ${
           selected
