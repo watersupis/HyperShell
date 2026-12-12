@@ -33,6 +33,9 @@ function renderList(onConnect: (profile: LocalProfileRecord) => void) {
       onToggleHidden={vi.fn()}
       onNew={vi.fn()}
       onEdit={vi.fn()}
+      onDelete={vi.fn()}
+      ContextMenuComponent={() => null}
+      ConfirmDialogComponent={() => null}
       translate={(key) => key}
     />
   );

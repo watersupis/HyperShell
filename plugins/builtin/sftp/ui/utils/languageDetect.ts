@@ -53,13 +53,27 @@ const LANGUAGE_NAMES: Record<string, string> = {
   svg: "SVG", xsl: "XSLT", xsd: "XSD",
 };
 
-export function getLanguageName(filename: string): string {
+function matchesCustomExtension(ext: string, customExtensions?: readonly string[]): boolean {
+  if (!ext || !customExtensions?.length) return false;
+  return customExtensions.some((item) => item.trim().replace(/^\./, "").toLowerCase() === ext);
+}
+
+export function getLanguageName(filename: string, typescriptExtensions?: readonly string[]): string {
   const ext = filename.split(".").pop()?.toLowerCase() ?? "";
+  if (matchesCustomExtension(ext, typescriptExtensions)) {
+    return "TypeScript";
+  }
   return LANGUAGE_NAMES[ext] ?? "Plain Text";
 }
 
-export async function getLanguageExtension(filename: string): Promise<Extension | null> {
+export async function getLanguageExtension(
+  filename: string,
+  typescriptExtensions?: readonly string[],
+): Promise<Extension | null> {
   const extension = filename.split(".").pop()?.toLowerCase() ?? "";
+  if (matchesCustomExtension(extension, typescriptExtensions)) {
+    return EXTENSION_MAP.ts();
+  }
   const loader = EXTENSION_MAP[extension];
   return loader ? loader() : null;
 }

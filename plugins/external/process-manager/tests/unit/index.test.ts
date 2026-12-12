@@ -11,9 +11,17 @@ describe("process manager refresh", () => {
 
   it("keeps process rows and the scroll container mounted between refreshes", async () => {
     document.documentElement.lang = "zh-CN";
-    const inspect = vi.fn()
-      .mockResolvedValueOnce(`42 root 0.9 1.3 4-18:24:33 ${"long-command-part ".repeat(30)}`)
-      .mockResolvedValue(`42 root 1.1 1.3 4-18:24:33 ${"long-command-part ".repeat(30)}`);
+    let processListCalls = 0;
+    const inspect = vi.fn(async (_sessionId: string, action: string) => {
+      if (action === "process-inspect") {
+        return "CWD=/srv/app\nEXE=/usr/bin/node\nCMD=node server.js";
+      }
+      processListCalls += 1;
+      if (processListCalls === 1) {
+        return `42 root 0.9 1.3 4-18:24:33 ${"long-command-part ".repeat(30)}`;
+      }
+      return `42 root 1.1 1.3 4-18:24:33 ${"long-command-part ".repeat(30)}`;
+    });
     const context = {
       manifest: { id: "org.hypershell.process-manager", name: "Remote Process Manager" },
       grantedPermissions: ["processes.read"],
@@ -45,7 +53,7 @@ describe("process manager refresh", () => {
     if (!refresh) throw new Error("Refresh button did not render");
     refresh.click();
 
-    await vi.waitFor(() => expect(inspect).toHaveBeenCalledTimes(2));
+    await vi.waitFor(() => expect(processListCalls).toBe(2));
     await vi.waitFor(() => expect(row.children[2]?.textContent).toBe("1.1"));
     expect(document.querySelector("tbody tr")).toBe(row);
     expect(document.querySelector(".table-wrap")).toBe(tableWrap);

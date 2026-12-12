@@ -1,4 +1,4 @@
-import { app } from "electron";
+import * as electron from "electron";
 import { appendFileSync, mkdirSync } from "node:fs";
 import path from "node:path";
 import { performance } from "node:perf_hooks";
@@ -13,10 +13,14 @@ export function logStartupStage(stage: string, durationMs?: number): void {
   console.info(line);
 
   try {
-    const logDirectory = path.join(app.getPath("userData"), "logs");
+    const userData = typeof electron.app?.getPath === "function" ? electron.app.getPath("userData") : "";
+    if (!userData) return;
+    const logDirectory = path.join(userData, "logs");
     mkdirSync(logDirectory, { recursive: true });
     appendFileSync(path.join(logDirectory, "startup.log"), `${new Date().toISOString()} ${line}\n`);
   } catch (error) {
-    console.warn("[startup] Failed to write startup.log:", error);
+    if (!process.env.VITEST) {
+      console.warn("[startup] Failed to write startup.log:", error);
+    }
   }
 }

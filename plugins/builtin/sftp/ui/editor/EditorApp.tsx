@@ -481,7 +481,10 @@ export function EditorApp({ sftpSessionId, host, initialRemotePath }: EditorAppP
                 return { ok: false, error: t("{targetPath} already exists — choose a different name.").replace("{targetPath}", targetPath) };
               }
             } catch (error) {
-              return { ok: false, error: error instanceof Error ? error.message : t("Failed to check the destination.") };
+              const message = error instanceof Error ? error.message : String(error ?? "");
+              if (!/no such file|enoent|not found/i.test(message)) {
+                return { ok: false, error: message || t("Failed to check the destination.") };
+              }
             }
 
             const outcome = await writeTab(tab.id, targetPath, true);
