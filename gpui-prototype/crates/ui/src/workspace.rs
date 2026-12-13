@@ -3,7 +3,7 @@ use crate::icons::{
     ICON_ACTIVITY, ICON_BROADCAST, ICON_CHEVRON_DOWN, ICON_CHEVRON_RIGHT, ICON_CLOSE,
     ICON_CMD, ICON_DOCKER, ICON_FOLDER, ICON_GRID, ICON_LIST, ICON_LOGS, ICON_MAXIMIZE,
     ICON_MINIMIZE, ICON_MOON, ICON_NETWORK, ICON_PLUS, ICON_POWERSHELL, ICON_PUZZLE, ICON_RECORD,
-    ICON_REFRESH, ICON_SEARCH, ICON_SERVER, ICON_SETTINGS, ICON_SUN, ICON_TERMINAL, ICON_TEXT_LOG,
+    ICON_REFRESH, ICON_RESTORE, ICON_SEARCH, ICON_SERVER, ICON_SETTINGS, ICON_SUN, ICON_TERMINAL, ICON_TEXT_LOG,
     ICON_WSL, icon,
 };
 use crate::right_sidebar::{
@@ -1770,6 +1770,7 @@ impl Render for HyperShellWorkspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = theme_by_id(self.settings.theme);
         let locale = self.settings.locale;
+        let is_maximized = window.is_maximized();
 
         let active_tab_idx = self
             .active_tab_id
@@ -1905,7 +1906,11 @@ impl Render for HyperShellWorkspace {
                             ))
                             .hover(move |s| s.bg(rgb(theme.bg_hover)))
                             .window_control_area(WindowControlArea::Max)
-                            .child(icon(ICON_MAXIMIZE, 12.0, theme.text_secondary)),
+                            .child(icon(
+                                if is_maximized { ICON_RESTORE } else { ICON_MAXIMIZE },
+                                12.0,
+                                theme.text_secondary,
+                            )),
                     )
                     .child(
                         div()
