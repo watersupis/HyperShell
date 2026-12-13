@@ -12,8 +12,8 @@ use gpui::{
     WindowControlArea, div, px, rgb,
 };
 use hypershell_core::{
-    AppSettings, Locale, SshHostEntry, SystemLogEntry, ThemeVariant, TunnelProfile, all_themes, t,
-    theme_by_id,
+    AppSettings, Locale, SavedSessionTab, SshHostEntry, SystemLogEntry, ThemeVariant,
+    TunnelProfile, all_themes, t, theme_by_id,
 };
 use hypershell_mcp::{McpServerHandle, spawn_mcp_server_background};
 use hypershell_plugins::{PluginDescriptor, list_all_plugins, run_external_plugin};
@@ -209,6 +209,9 @@ pub struct HyperShellWorkspace {
     pub(crate) sidebar_open: bool,
     pub(crate) local_expanded: bool,
     pub(crate) ssh_expanded: bool,
+    pub(crate) host_search_open: bool,
+    pub(crate) host_search_input: Entity<TextInput>,
+    pub(crate) recoverable_sessions: Vec<SavedSessionTab>,
     pub(crate) local_shells: Vec<LocalShellProfile>,
     pub(crate) ssh_hosts: Vec<SshHostEntry>,
     pub(crate) plugins: Vec<PluginDescriptor>,
@@ -232,7 +235,7 @@ impl HyperShellWorkspace {
         Self::new_with_mode(LaunchMode::Normal, window, cx)
     }
 
-    pub fn new_with_mode(mode: LaunchMode, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new_with_mode(mode: LaunchMode, _window: &mut Window, cx: &mut Context<Self>) -> Self {
         let storage = Storage::open_default().expect("Failed to open SQLite database");
         let settings = storage.load_settings();
         let local_shells = detect_local_shells();
@@ -253,6 +256,8 @@ impl HyperShellWorkspace {
         let logs = storage.list_logs(200).unwrap_or_default();
         let first_host_id = ssh_hosts.first().map(|h| h.id.clone());
         let ops_filter_input = cx.new(|cx| TextInput::new("筛选 PID、用户、端口、程序或命令...", cx));
+        let host_search_input = cx.new(|cx| TextInput::new("搜索主机...", cx));
+        let recoverable_sessions = settings.saved_sessions.clone();
         let ready = t(settings.locale, "Ready");
         let is_sftp_only = matches!(mode, LaunchMode::SftpOnly { .. });
 
@@ -263,6 +268,9 @@ impl HyperShellWorkspace {
             sidebar_open: !is_sftp_only,
             local_expanded: true,
             ssh_expanded: true,
+            host_search_open: false,
+            host_search_input,
+            recoverable_sessions,
             local_shells,
             ssh_hosts,
             plugins,
@@ -311,13 +319,91 @@ impl HyperShellWorkspace {
                 workspace.open_sftp_tab(target_id, cx);
             }
             LaunchMode::Normal => {
-                if let Some(default_shell) = workspace.local_shells.first().cloned() {
-                    workspace.open_local_tab(default_shell, false, window, cx);
-                }
+                // Start cleanly on the Welcome Screen (matching Electron HyperShell!)
             }
         }
 
         workspace
+    }
+
+    pub(crate) fn snapshot_open_sessions(&mut self) {
+        let mut saved = Vec::new();
+        for tab in &self.tabs {
+            match &tab.body {
+                TabBody::Terminal {
+                    host_id: Some(hid), ..
+                } => saved.push(SavedSessionTab {
+                    kind: "ssh".into(),
+                    target_id: hid.clone(),
+                    label: tab.title.to_string(),
+                }),
+                TabBody::Terminal { host_id: None, .. } => {
+                    if let Some(shell) = self
+                        .local_shells
+                        .iter()
+                        .find(|s| s.label == tab.title.as_ref())
+                    {
+                        saved.push(SavedSessionTab {
+                            kind: "local".into(),
+                            target_id: shell.id.clone(),
+                            label: shell.label.clone(),
+                        });
+                    }
+                }
+                TabBody::Sftp(state) => {
+                    if let Some(ref hid) = state.host_id {
+                        saved.push(SavedSessionTab {
+                            kind: "sftp".into(),
+                            target_id: hid.clone(),
+                            label: tab.title.to_string(),
+                        });
+                    }
+                }
+                _ => {}
+            }
+        }
+        self.settings.saved_sessions = saved;
+        self.persist_settings();
+    }
+
+    pub(crate) fn restore_saved_sessions(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let to_restore = std::mem::take(&mut self.recoverable_sessions);
+        for item in to_restore {
+            match item.kind.as_str() {
+                "local" => {
+                    if let Some(shell) = self
+                        .local_shells
+                        .iter()
+                        .find(|s| s.id == item.target_id)
+                        .cloned()
+                    {
+                        self.open_local_tab(shell, false, window, cx);
+                    }
+                }
+                "ssh" => {
+                    if let Some(host) = self
+                        .ssh_hosts
+                        .iter()
+                        .find(|h| h.id == item.target_id)
+                        .cloned()
+                    {
+                        self.open_ssh_tab(host, window, cx);
+                    }
+                }
+                "sftp" => {
+                    self.open_sftp_tab(Some(item.target_id), cx);
+                }
+                _ => {}
+            }
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn dismiss_saved_sessions(&mut self, cx: &mut Context<Self>) {
+        self.recoverable_sessions.clear();
+        self.settings.saved_sessions.clear();
+        self.persist_settings();
+        cx.notify();
     }
 
     pub(crate) fn current_terminal_options(&self) -> TerminalOptions {
@@ -385,6 +471,7 @@ impl HyperShellWorkspace {
                     .storage
                     .record_connection(None, &profile.label, &profile.program, "local");
                 self.status_message = profile.label.into();
+                self.snapshot_open_sessions();
                 cx.notify();
             }
             Err(err) => {
@@ -439,6 +526,7 @@ impl HyperShellWorkspace {
             .storage
             .append_log("INFO", "ssh", &format!("Opened SSH session: {target}"), None);
         self.status_message = target.into();
+        self.snapshot_open_sessions();
         cx.notify();
     }
 
@@ -484,9 +572,11 @@ impl HyperShellWorkspace {
             body: TabBody::Sftp(state),
         });
         self.active_tab_id = Some(tab_id);
+        self.snapshot_open_sessions();
         if resolved_host.is_some() {
             self.sftp_refresh_remote(tab_id, cx);
         } else {
+            self.snapshot_open_sessions();
             cx.notify();
         }
     }
@@ -598,6 +688,7 @@ impl HyperShellWorkspace {
             if tab.kind == SessionKind::Logs {
                 self.logs = self.storage.list_logs(200).unwrap_or_default();
             }
+            self.snapshot_open_sessions();
             cx.notify();
         }
     }
@@ -630,6 +721,7 @@ impl HyperShellWorkspace {
                     }
                 }
             }
+            self.snapshot_open_sessions();
             cx.notify();
         }
     }
@@ -843,6 +935,7 @@ impl HyperShellWorkspace {
             }
             self.modal = ActiveModal::None;
             self.status_message = format!("Saved host: {name}").into();
+            self.snapshot_open_sessions();
             cx.notify();
         }
     }
@@ -857,6 +950,7 @@ impl HyperShellWorkspace {
                 self.ssh_hosts = self.storage.list_hosts().unwrap_or_default();
             }
             self.modal = ActiveModal::None;
+            self.snapshot_open_sessions();
             cx.notify();
         }
     }
@@ -1248,7 +1342,9 @@ impl HyperShellWorkspace {
                 return;
             }
         }
-        if ks.modifiers.control && ks.modifiers.shift && ks.key.eq_ignore_ascii_case("p") {
+        if (ks.modifiers.control && ks.modifiers.shift && ks.key.eq_ignore_ascii_case("p"))
+            || (ks.modifiers.control && !ks.modifiers.shift && ks.key.eq_ignore_ascii_case("k"))
+        {
             let input = cx.new(|cx| TextInput::new("搜索本地终端、SSH 主机...", cx));
             input.read(cx).focus_handle().focus(window);
             self.modal = ActiveModal::QuickSearch(input);
@@ -2173,6 +2269,43 @@ impl Render for HyperShellWorkspace {
                             .gap(px(2.0))
                             .child(
                                 div()
+                                    .id("search-ssh-hosts")
+                                    .w(px(22.0))
+                                    .h(px(22.0))
+                                    .rounded(px(4.0))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .cursor_pointer()
+                                    .hover(move |s| s.bg(rgb(theme.bg_hover)))
+                                    .on_mouse_down(
+                                        MouseButton::Left,
+                                        cx.listener(|this, _ev, window, cx| {
+                                            this.host_search_open = !this.host_search_open;
+                                            if this.host_search_open {
+                                                this.host_search_input
+                                                    .read(cx)
+                                                    .focus_handle()
+                                                    .focus(window);
+                                            } else {
+                                                this.host_search_input
+                                                    .update(cx, |i, cx| i.set_value("", cx));
+                                            }
+                                            cx.notify();
+                                        }),
+                                    )
+                                    .child(icon(
+                                        ICON_SEARCH,
+                                        12.0,
+                                        if self.host_search_open {
+                                            theme.accent
+                                        } else {
+                                            theme.text_muted
+                                        },
+                                    )),
+                            )
+                            .child(
+                                div()
                                     .id("reload-ssh-hosts")
                                     .w(px(22.0))
                                     .h(px(22.0))
@@ -2213,6 +2346,26 @@ impl Render for HyperShellWorkspace {
             );
 
             if self.ssh_expanded {
+                if self.host_search_open {
+                    ssh_section = ssh_section.child(
+                        div()
+                            .px(px(4.0))
+                            .pb(px(4.0))
+                            .child(self.host_search_input.clone()),
+                    );
+                }
+
+                let host_query = self.host_search_input.read(cx).value().to_ascii_lowercase();
+                let filtered_hosts: Vec<&SshHostEntry> = self
+                    .ssh_hosts
+                    .iter()
+                    .filter(|h| {
+                        host_query.is_empty()
+                            || h.name.to_ascii_lowercase().contains(&host_query)
+                            || h.hostname.to_ascii_lowercase().contains(&host_query)
+                    })
+                    .collect();
+
                 ssh_section = ssh_section.child(
                     div()
                         .px(px(6.0))
@@ -2223,21 +2376,28 @@ impl Render for HyperShellWorkspace {
                         .child(format!(
                             "{} · {}",
                             t(locale, "UNGROUPED"),
-                            self.ssh_hosts.len()
+                            filtered_hosts.len()
                         )),
                 );
 
-                for (idx, host) in self.ssh_hosts.iter().enumerate() {
+                for (idx, host) in filtered_hosts.into_iter().enumerate() {
                     let host_for_open = host.clone();
                     let host_for_edit = host.clone();
                     let host_id_for_sftp = host.id.clone();
                     let host_id_ctx = host.id.clone();
                     let ssh_addr_ctx = format!("{}@{}:{}", host.username, host.hostname, host.port);
-                    let dot_color = parse_hex_color(&host.color, theme.success);
+                    let custom_bar_color = {
+                        let c = parse_hex_color(&host.color, theme.success);
+                        if c != theme.success && c != 0x059669 {
+                            Some(c)
+                        } else {
+                            None
+                        }
+                    };
                     ssh_section = ssh_section.child(
                         div()
                             .id(("ssh-host", idx))
-                            .px(px(8.0))
+                            .px(px(6.0))
                             .py(px(6.0))
                             .rounded(px(6.0))
                             .flex()
@@ -2325,14 +2485,22 @@ impl Render for HyperShellWorkspace {
                                     .flex_1()
                                     .flex()
                                     .items_center()
-                                    .gap(px(8.0))
+                                    .gap(px(7.0))
+                                    .child(
+                                        div()
+                                            .w(px(3.0))
+                                            .h(px(16.0))
+                                            .rounded_full()
+                                            .flex_shrink_0()
+                                            .bg(rgb(custom_bar_color.unwrap_or(theme.bg_sidebar))),
+                                    )
                                     .child(
                                         div()
                                             .w(px(7.0))
                                             .h(px(7.0))
                                             .rounded_full()
                                             .flex_shrink_0()
-                                            .bg(rgb(dot_color)),
+                                            .bg(rgb(theme.success)),
                                     )
                                     .child(
                                         div()
@@ -2393,7 +2561,74 @@ impl Render for HyperShellWorkspace {
             }
             body = body.child(ssh_section);
 
-            sidebar = sidebar.child(body).child(
+            sidebar = sidebar.child(body);
+
+            // Electron-style Session Recovery banner right above footer
+            if !self.recoverable_sessions.is_empty() && self.tabs.is_empty() {
+                let count = self.recoverable_sessions.len();
+                sidebar = sidebar.child(
+                    div()
+                        .px(px(12.0))
+                        .py(px(10.0))
+                        .border_t_1()
+                        .border_color(rgb(theme.border))
+                        .flex()
+                        .flex_col()
+                        .gap(px(8.0))
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(rgb(theme.text_secondary))
+                                .child(format!("恢复上次会话中的 {count} 个会话？")),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(8.0))
+                                .child(
+                                    div()
+                                        .id("btn-recover-sessions")
+                                        .px(px(12.0))
+                                        .py(px(4.0))
+                                        .rounded(px(5.0))
+                                        .bg(rgb(theme.bg_active))
+                                        .border_1()
+                                        .border_color(rgb(theme.accent))
+                                        .text_xs()
+                                        .text_color(rgb(theme.accent))
+                                        .cursor_pointer()
+                                        .on_mouse_down(
+                                            MouseButton::Left,
+                                            cx.listener(|this, _ev, window, cx| {
+                                                this.restore_saved_sessions(window, cx);
+                                            }),
+                                        )
+                                        .child("恢复"),
+                                )
+                                .child(
+                                    div()
+                                        .id("btn-dismiss-sessions")
+                                        .px(px(8.0))
+                                        .py(px(4.0))
+                                        .rounded(px(5.0))
+                                        .text_xs()
+                                        .text_color(rgb(theme.text_muted))
+                                        .cursor_pointer()
+                                        .hover(move |s| s.bg(rgb(theme.bg_hover)))
+                                        .on_mouse_down(
+                                            MouseButton::Left,
+                                            cx.listener(|this, _ev, _window, cx| {
+                                                this.dismiss_saved_sessions(cx);
+                                            }),
+                                        )
+                                        .child("忽略"),
+                                ),
+                        ),
+                );
+            }
+
+            sidebar = sidebar.child(
                 div()
                     .h(px(28.0))
                     .px(px(12.0))
@@ -2809,29 +3044,138 @@ impl Render for HyperShellWorkspace {
                 TabBody::Ops => self.render_ops_panel(theme, locale, cx),
                 TabBody::Logs => self.render_logs_panel(theme, locale, cx),
             },
-            None => div()
-                .flex_1()
-                .min_h_0()
-                .w_full()
-                .flex()
-                .flex_col()
-                .items_center()
-                .justify_center()
-                .gap(px(10.0))
-                .bg(rgb(theme.bg_canvas))
-                .child(icon(ICON_TERMINAL, 36.0, theme.text_muted))
-                .child(
-                    div()
-                        .text_sm()
-                        .text_color(rgb(theme.text_secondary))
-                        .child(t(
-                            locale,
-                            "Click a local shell or SSH host in the sidebar to open a terminal.",
-                        )),
-                ),
+            None => {
+                // 1:1 Electron HyperShell Welcome Screen
+                let mut shell_chips = div()
+                    .max_w(px(540.0))
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .justify_center()
+                    .gap(px(10.0));
+                for (idx, shell) in self.local_shells.iter().enumerate() {
+                    let s_clone = shell.clone();
+                    shell_chips = shell_chips.child(
+                        div()
+                            .id(("welcome-shell-chip", idx))
+                            .px(px(14.0))
+                            .py(px(7.0))
+                            .rounded(px(99.0))
+                            .bg(rgb(theme.bg_surface))
+                            .border_1()
+                            .border_color(rgb(theme.border))
+                            .flex()
+                            .items_center()
+                            .gap(px(7.0))
+                            .cursor_pointer()
+                            .hover(move |s| s.bg(rgb(theme.bg_hover)).border_color(rgb(theme.accent)))
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(move |this, _ev, window, cx| {
+                                    this.open_local_tab(s_clone.clone(), false, window, cx);
+                                }),
+                            )
+                            .child(icon(shell_icon(&shell.id), 14.0, theme.text_secondary))
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(rgb(theme.text_primary))
+                                    .child(shell.label.clone()),
+                            ),
+                    );
+                }
+
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .justify_center()
+                    .gap(px(18.0))
+                    .bg(rgb(theme.bg_surface))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .text_size(px(40.0))
+                            .font_weight(FontWeight::BOLD)
+                            .child(div().text_color(rgb(theme.text_primary)).child("HyperShell"))
+                            .child(div().text_color(rgb(theme.accent)).child(">_|")),
+                    )
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(rgb(theme.text_muted))
+                            .child("Click to connect"),
+                    )
+                    .child(shell_chips)
+                    .child(
+                        div()
+                            .pt(px(8.0))
+                            .flex()
+                            .items_center()
+                            .gap(px(6.0))
+                            .text_xs()
+                            .text_color(rgb(theme.text_muted))
+                            .child("or press")
+                            .child(
+                                div()
+                                    .px(px(6.0))
+                                    .py(px(2.0))
+                                    .rounded(px(4.0))
+                                    .bg(rgb(theme.bg_canvas))
+                                    .border_1()
+                                    .border_color(rgb(theme.border))
+                                    .text_size(px(11.0))
+                                    .text_color(rgb(theme.text_secondary))
+                                    .child("Ctrl+K"),
+                            )
+                            .child("to search hosts"),
+                    )
+            }
         };
 
         // ── 5. Bottom Status Bar (24px) ──
+        let status_left = if active_tab_idx.is_none() {
+            div()
+                .flex()
+                .items_center()
+                .gap(px(8.0))
+                .child(div().text_color(rgb(theme.text_muted)).child("无活动会话"))
+        } else {
+            div()
+                .flex()
+                .items_center()
+                .gap(px(8.0))
+                .child(
+                    div()
+                        .w(px(6.0))
+                        .h(px(6.0))
+                        .rounded_full()
+                        .bg(rgb(theme.success)),
+                )
+                .child(
+                    div()
+                        .text_color(rgb(theme.text_secondary))
+                        .child(active_title_label),
+                )
+                .child(
+                    div()
+                        .px(px(5.0))
+                        .py(px(0.5))
+                        .rounded(px(3.0))
+                        .bg(rgb(theme.bg_surface))
+                        .border_1()
+                        .border_color(rgb(theme.border))
+                        .text_size(px(10.0))
+                        .text_color(rgb(theme.text_secondary))
+                        .child(active_kind_badge),
+                )
+                .child(div().text_color(rgb(theme.text_muted)).child(resolved_font))
+        };
+
         let status_bar = div()
             .h(px(24.0))
             .w_full()
@@ -2845,37 +3189,7 @@ impl Render for HyperShellWorkspace {
             .border_color(rgb(theme.border))
             .text_size(px(11.0))
             .text_color(rgb(theme.text_muted))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(8.0))
-                    .child(
-                        div()
-                            .w(px(6.0))
-                            .h(px(6.0))
-                            .rounded_full()
-                            .bg(rgb(theme.success)),
-                    )
-                    .child(
-                        div()
-                            .text_color(rgb(theme.text_secondary))
-                            .child(active_title_label),
-                    )
-                    .child(
-                        div()
-                            .px(px(5.0))
-                            .py(px(0.5))
-                            .rounded(px(3.0))
-                            .bg(rgb(theme.bg_surface))
-                            .border_1()
-                            .border_color(rgb(theme.border))
-                            .text_size(px(10.0))
-                            .text_color(rgb(theme.text_secondary))
-                            .child(active_kind_badge),
-                    )
-                    .child(div().text_color(rgb(theme.text_muted)).child(resolved_font)),
-            )
+            .child(status_left)
             .child(
                 div()
                     .flex()

@@ -131,6 +131,13 @@ impl Default for McpSettings {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SavedSessionTab {
+    pub kind: String, // "local" | "ssh" | "sftp"
+    pub target_id: String,
+    pub label: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AppSettings {
     pub theme: ThemeId,
     pub preferred_dark_theme: ThemeId,
@@ -142,6 +149,8 @@ pub struct AppSettings {
     pub mcp: McpSettings,
     #[serde(default)]
     pub disabled_plugins: Vec<String>,
+    #[serde(default)]
+    pub saved_sessions: Vec<SavedSessionTab>,
 }
 
 impl Default for AppSettings {
@@ -155,6 +164,7 @@ impl Default for AppSettings {
             font_family: None,
             mcp: McpSettings::default(),
             disabled_plugins: Vec::new(),
+            saved_sessions: Vec::new(),
         }
     }
 }
