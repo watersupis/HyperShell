@@ -5,4 +5,4 @@ pub mod text_input;
 pub mod workspace;
 
 pub use icons::EmbeddedAssets;
-pub use workspace::HyperShellWorkspace;
+pub use workspace::{HyperShellWorkspace, LaunchMode};

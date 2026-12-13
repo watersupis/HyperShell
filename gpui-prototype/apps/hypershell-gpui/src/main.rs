@@ -4,7 +4,7 @@ use gpui::{
     WindowOptions, px, size,
 };
 use hypershell_storage::Storage;
-use hypershell_ui::{EmbeddedAssets, HyperShellWorkspace};
+use hypershell_ui::{EmbeddedAssets, HyperShellWorkspace, LaunchMode};
 
 #[derive(Parser, Debug)]
 #[command(name = "hypershell-gpui", version, about = "HyperShell Native Rust + GPUI Terminal")]
@@ -20,6 +20,14 @@ struct Cli {
     /// Override MCP listen port
     #[arg(long)]
     mcp_port: Option<u16>,
+
+    /// Launch directly into standalone SFTP File Manager mode (no default terminal)
+    #[arg(long)]
+    sftp_only: bool,
+
+    /// Optional SSH host name or ID to auto-open when using --sftp-only
+    #[arg(long)]
+    host: Option<String>,
 }
 
 fn main() {
@@ -53,22 +61,34 @@ fn main() {
         return;
     }
 
-    Application::new().with_assets(EmbeddedAssets).run(|cx| {
+    let launch_mode = if cli.sftp_only {
+        LaunchMode::SftpOnly { host: cli.host }
+    } else {
+        LaunchMode::Normal
+    };
+    let window_title = if matches!(launch_mode, LaunchMode::SftpOnly { .. }) {
+        "HyperShell SFTP"
+    } else {
+        "HyperShell"
+    };
+
+    Application::new().with_assets(EmbeddedAssets).run(move |cx| {
         let bounds = Bounds::centered(None, size(px(1280.0), px(800.0)), cx);
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             window_decorations: Some(WindowDecorations::Client),
             titlebar: Some(TitlebarOptions {
-                title: Some("HyperShell".into()),
+                title: Some(window_title.into()),
                 appears_transparent: true,
                 traffic_light_position: None,
             }),
             ..Default::default()
         };
 
-        cx.open_window(options, |window, cx| {
-            window.set_window_title("HyperShell");
-            cx.new(|cx| HyperShellWorkspace::new(window, cx))
+        let mode = launch_mode.clone();
+        cx.open_window(options, move |window, cx| {
+            window.set_window_title(window_title);
+            cx.new(|cx| HyperShellWorkspace::new_with_mode(mode, window, cx))
         })
         .expect("Failed to open HyperShell GPUI window");
     });

@@ -2,7 +2,7 @@ use crate::icons::{
     ICON_ACTIVITY, ICON_BOX, ICON_CPU, ICON_DOWNLOAD, ICON_FILE, ICON_FOLDER, ICON_LOGS,
     ICON_NETWORK, ICON_SERVER, ICON_TRASH, ICON_UPLOAD, icon,
 };
-use crate::workspace::{HyperShellWorkspace, LogFilter, OpsSubTab, list_local_dir};
+use crate::workspace::{HyperShellWorkspace, LogFilter, OpsSubTab, SftpState, list_local_dir};
 use gpui::{
     Context, Div, FontWeight, InteractiveElement, MouseButton, ParentElement, Styled, div, px, rgb,
 };
@@ -30,6 +30,8 @@ fn pill_button(id: impl Into<gpui::ElementId>, label: &str, theme: &AppTheme, ac
 impl HyperShellWorkspace {
     pub(crate) fn render_sftp_panel(
         &self,
+        tab_id: usize,
+        sftp_state: &SftpState,
         theme: &AppTheme,
         locale: Locale,
         cx: &mut Context<Self>,
@@ -37,21 +39,29 @@ impl HyperShellWorkspace {
         let mut host_pills = div().flex().items_center().gap(px(6.0));
         for (idx, host) in self.ssh_hosts.iter().enumerate() {
             let hid = host.id.clone();
-            let active = self.sftp_state.host_id.as_deref() == Some(host.id.as_str());
+            let active = sftp_state.host_id.as_deref() == Some(host.id.as_str());
             host_pills = host_pills.child(
                 pill_button(("sftp-host", idx), &host.name, theme, active).on_mouse_down(
                     MouseButton::Left,
                     cx.listener(move |this, _ev, _window, cx| {
-                        this.sftp_state.host_id = Some(hid.clone());
-                        this.sftp_refresh_remote(cx);
+                        if let Some(s) = this.sftp_state_mut(tab_id) {
+                            s.host_id = Some(hid.clone());
+                        }
+                        this.sftp_refresh_remote(tab_id, cx);
                     }),
                 ),
             );
         }
 
+        let open_term_host = sftp_state
+            .host_id
+            .as_deref()
+            .and_then(|id| self.ssh_hosts.iter().find(|h| h.id == id))
+            .cloned();
+
         // Left pane: Local files
         let mut local_rows = div().flex_1().flex().flex_col().gap(px(2.0)).overflow_hidden();
-        if let Some(parent) = self.sftp_state.local_dir.parent().map(|p| p.to_path_buf()) {
+        if let Some(parent) = sftp_state.local_dir.parent().map(|p| p.to_path_buf()) {
             local_rows = local_rows.child(
                 div()
                     .id("sftp-local-up")
@@ -66,8 +76,10 @@ impl HyperShellWorkspace {
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(move |this, _ev, _window, cx| {
-                            this.sftp_state.local_dir = parent.clone();
-                            this.sftp_state.local_entries = list_local_dir(&this.sftp_state.local_dir);
+                            if let Some(s) = this.sftp_state_mut(tab_id) {
+                                s.local_dir = parent.clone();
+                                s.local_entries = list_local_dir(&s.local_dir);
+                            }
                             cx.notify();
                         }),
                     )
@@ -75,7 +87,7 @@ impl HyperShellWorkspace {
                     .child(div().text_xs().text_color(rgb(theme.text_secondary)).child("..")),
             );
         }
-        for (idx, entry) in self.sftp_state.local_entries.iter().take(40).enumerate() {
+        for (idx, entry) in sftp_state.local_entries.iter().take(40).enumerate() {
             let path = entry.path.clone();
             let is_dir = entry.is_dir;
             let upload_path = entry.path.clone();
@@ -95,8 +107,10 @@ impl HyperShellWorkspace {
                         MouseButton::Left,
                         cx.listener(move |this, _ev, _window, cx| {
                             if is_dir {
-                                this.sftp_state.local_dir = path.clone();
-                                this.sftp_state.local_entries = list_local_dir(&this.sftp_state.local_dir);
+                                if let Some(s) = this.sftp_state_mut(tab_id) {
+                                    s.local_dir = path.clone();
+                                    s.local_entries = list_local_dir(&s.local_dir);
+                                }
                                 cx.notify();
                             }
                         }),
@@ -146,7 +160,11 @@ impl HyperShellWorkspace {
                                             MouseButton::Left,
                                             cx.listener(move |this, _ev, _window, cx| {
                                                 cx.stop_propagation();
-                                                this.sftp_upload_local_file(upload_path.clone(), cx);
+                                                this.sftp_upload_local_file(
+                                                    tab_id,
+                                                    upload_path.clone(),
+                                                    cx,
+                                                );
                                             }),
                                         )
                                         .child(icon(ICON_UPLOAD, 12.0, theme.accent)),
@@ -158,9 +176,8 @@ impl HyperShellWorkspace {
 
         // Right pane: Remote SFTP files
         let mut remote_rows = div().flex_1().flex().flex_col().gap(px(2.0)).overflow_hidden();
-        if self.sftp_state.remote_dir != "/" {
-            let parent = self
-                .sftp_state
+        if sftp_state.remote_dir != "/" {
+            let parent = sftp_state
                 .remote_dir
                 .trim_end_matches('/')
                 .rsplit_once('/')
@@ -180,15 +197,17 @@ impl HyperShellWorkspace {
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(move |this, _ev, _window, cx| {
-                            this.sftp_state.remote_dir = parent.clone();
-                            this.sftp_refresh_remote(cx);
+                            if let Some(s) = this.sftp_state_mut(tab_id) {
+                                s.remote_dir = parent.clone();
+                            }
+                            this.sftp_refresh_remote(tab_id, cx);
                         }),
                     )
                     .child(icon(ICON_FOLDER, 13.0, theme.accent))
                     .child(div().text_xs().text_color(rgb(theme.text_secondary)).child("..")),
             );
         }
-        for (idx, entry) in self.sftp_state.remote_entries.iter().take(40).enumerate() {
+        for (idx, entry) in sftp_state.remote_entries.iter().take(40).enumerate() {
             let rpath = entry.path.clone();
             let dl_path = entry.path.clone();
             let del_path = entry.path.clone();
@@ -210,8 +229,10 @@ impl HyperShellWorkspace {
                         MouseButton::Left,
                         cx.listener(move |this, _ev, _window, cx| {
                             if is_dir {
-                                this.sftp_state.remote_dir = rpath.clone();
-                                this.sftp_refresh_remote(cx);
+                                if let Some(s) = this.sftp_state_mut(tab_id) {
+                                    s.remote_dir = rpath.clone();
+                                }
+                                this.sftp_refresh_remote(tab_id, cx);
                             }
                         }),
                     )
@@ -261,6 +282,7 @@ impl HyperShellWorkspace {
                                             cx.listener(move |this, _ev, _window, cx| {
                                                 cx.stop_propagation();
                                                 this.sftp_download_remote_file(
+                                                    tab_id,
                                                     dl_path.clone(),
                                                     name.clone(),
                                                     cx,
@@ -280,7 +302,12 @@ impl HyperShellWorkspace {
                                         MouseButton::Left,
                                         cx.listener(move |this, _ev, _window, cx| {
                                             cx.stop_propagation();
-                                            this.sftp_delete_remote(del_path.clone(), is_dir, cx);
+                                            this.sftp_delete_remote(
+                                                tab_id,
+                                                del_path.clone(),
+                                                is_dir,
+                                                cx,
+                                            );
                                         }),
                                     )
                                     .child(icon(ICON_TRASH, 12.0, theme.danger)),
@@ -318,14 +345,33 @@ impl HyperShellWorkspace {
                             .child(host_pills),
                     )
                     .child(
-                        pill_button("sftp-refresh-btn", t(locale, "Refresh"), theme, true)
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(|this, _ev, _window, cx| {
-                                    this.sftp_state.local_entries =
-                                        list_local_dir(&this.sftp_state.local_dir);
-                                    this.sftp_refresh_remote(cx);
-                                }),
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(6.0))
+                            .when(open_term_host.is_some(), |d| {
+                                let host_clone = open_term_host.clone().unwrap();
+                                d.child(
+                                    pill_button("sftp-open-term", t(locale, "Terminal"), theme, false)
+                                        .on_mouse_down(
+                                            MouseButton::Left,
+                                            cx.listener(move |this, _ev, window, cx| {
+                                                this.open_ssh_tab(host_clone.clone(), window, cx);
+                                            }),
+                                        ),
+                                )
+                            })
+                            .child(
+                                pill_button("sftp-refresh-btn", t(locale, "Refresh"), theme, true)
+                                    .on_mouse_down(
+                                        MouseButton::Left,
+                                        cx.listener(move |this, _ev, _window, cx| {
+                                            if let Some(s) = this.sftp_state_mut(tab_id) {
+                                                s.local_entries = list_local_dir(&s.local_dir);
+                                            }
+                                            this.sftp_refresh_remote(tab_id, cx);
+                                        }),
+                                    ),
                             ),
                     ),
             )
@@ -333,7 +379,7 @@ impl HyperShellWorkspace {
                 div()
                     .text_xs()
                     .text_color(rgb(theme.text_muted))
-                    .child(self.sftp_state.status.clone()),
+                    .child(sftp_state.status.clone()),
             )
             .child(
                 div()
@@ -362,7 +408,7 @@ impl HyperShellWorkspace {
                                     .child(format!(
                                         "{}: {}",
                                         t(locale, "Local Files"),
-                                        self.sftp_state.local_dir.display()
+                                        sftp_state.local_dir.display()
                                     )),
                             )
                             .child(local_rows),
@@ -387,7 +433,7 @@ impl HyperShellWorkspace {
                                     .child(format!(
                                         "{}: {}",
                                         t(locale, "Remote Files"),
-                                        self.sftp_state.remote_dir
+                                        sftp_state.remote_dir
                                     )),
                             )
                             .child(remote_rows),

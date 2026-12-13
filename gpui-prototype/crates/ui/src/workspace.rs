@@ -30,6 +30,12 @@ use std::fs;
 use std::path::PathBuf;
 use uuid::Uuid;
 
+#[derive(Debug, Clone)]
+pub enum LaunchMode {
+    Normal,
+    SftpOnly { host: Option<String> },
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SessionKind {
     Local,
@@ -96,7 +102,7 @@ pub(crate) enum TabBody {
         view: Entity<NativeTerminalView>,
         child: Option<Box<dyn Child + Send + Sync>>,
     },
-    Sftp,
+    Sftp(SftpState),
     Monitor,
     Ops,
     Logs,
@@ -200,7 +206,6 @@ pub struct HyperShellWorkspace {
     pub(crate) split_tab_id: Option<usize>,
     pub(crate) next_tab_id: usize,
     pub(crate) status_message: SharedString,
-    pub(crate) sftp_state: SftpState,
     pub(crate) monitor_state: MonitorState,
     pub(crate) ops_state: OpsState,
     pub(crate) modal: ActiveModal,
@@ -208,6 +213,10 @@ pub struct HyperShellWorkspace {
 
 impl HyperShellWorkspace {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        Self::new_with_mode(LaunchMode::Normal, window, cx)
+    }
+
+    pub fn new_with_mode(mode: LaunchMode, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let storage = Storage::open_default().expect("Failed to open SQLite database");
         let settings = storage.load_settings();
         let local_shells = detect_local_shells();
@@ -225,16 +234,15 @@ impl HyperShellWorkspace {
         };
 
         let logs = storage.list_logs(200).unwrap_or_default();
-        let home_dir = dirs::home_dir().unwrap_or_else(|| PathBuf::from("."));
-        let local_entries = list_local_dir(&home_dir);
         let first_host_id = ssh_hosts.first().map(|h| h.id.clone());
         let ready = t(settings.locale, "Ready");
+        let is_sftp_only = matches!(mode, LaunchMode::SftpOnly { .. });
 
         let mut workspace = Self {
             storage,
             settings,
             mcp_handle,
-            sidebar_open: true,
+            sidebar_open: !is_sftp_only,
             local_expanded: true,
             ssh_expanded: true,
             local_shells,
@@ -248,14 +256,6 @@ impl HyperShellWorkspace {
             split_tab_id: None,
             next_tab_id: 1,
             status_message: ready.into(),
-            sftp_state: SftpState {
-                host_id: first_host_id.clone(),
-                local_dir: home_dir,
-                local_entries,
-                remote_dir: "/".to_string(),
-                remote_entries: Vec::new(),
-                status: "Select a host and click Refresh".into(),
-            },
             monitor_state: MonitorState {
                 watched_host_ids: Vec::new(),
                 snapshots: Vec::new(),
@@ -273,8 +273,22 @@ impl HyperShellWorkspace {
             modal: ActiveModal::None,
         };
 
-        if let Some(default_shell) = workspace.local_shells.first().cloned() {
-            workspace.open_local_tab(default_shell, false, window, cx);
+        match mode {
+            LaunchMode::SftpOnly { host } => {
+                let target_id = host.and_then(|key| {
+                    workspace
+                        .ssh_hosts
+                        .iter()
+                        .find(|h| h.id == key || h.name.eq_ignore_ascii_case(&key))
+                        .map(|h| h.id.clone())
+                });
+                workspace.open_sftp_tab(target_id, cx);
+            }
+            LaunchMode::Normal => {
+                if let Some(default_shell) = workspace.local_shells.first().cloned() {
+                    workspace.open_local_tab(default_shell, false, window, cx);
+                }
+            }
         }
 
         workspace
@@ -394,6 +408,40 @@ impl HyperShellWorkspace {
         cx.notify();
     }
 
+    pub(crate) fn open_sftp_tab(&mut self, host_id: Option<String>, cx: &mut Context<Self>) {
+        let resolved_host = host_id
+            .or_else(|| self.ssh_hosts.first().map(|h| h.id.clone()));
+        let host_label = resolved_host
+            .as_deref()
+            .and_then(|id| self.ssh_hosts.iter().find(|h| h.id == id))
+            .map(|h| format!("SFTP · {}", h.name))
+            .unwrap_or_else(|| t(self.settings.locale, "SFTP File Manager").to_string());
+
+        let home_dir = dirs::home_dir().unwrap_or_else(|| PathBuf::from("."));
+        let local_entries = list_local_dir(&home_dir);
+        let tab_id = self.next_tab_id;
+        self.next_tab_id += 1;
+
+        let state = SftpState {
+            host_id: resolved_host.clone(),
+            local_dir: home_dir,
+            local_entries,
+            remote_dir: "/".to_string(),
+            remote_entries: Vec::new(),
+            status: "Select a host and click Refresh".into(),
+        };
+
+        self.tabs.push(WorkspaceTab {
+            id: tab_id,
+            title: host_label.into(),
+            kind: SessionKind::Sftp,
+            icon_path: ICON_FOLDER,
+            body: TabBody::Sftp(state),
+        });
+        self.active_tab_id = Some(tab_id);
+        cx.notify();
+    }
+
     pub(crate) fn open_singleton_tab(
         &mut self,
         kind: SessionKind,
@@ -401,6 +449,10 @@ impl HyperShellWorkspace {
         icon_path: &'static str,
         cx: &mut Context<Self>,
     ) {
+        if kind == SessionKind::Sftp {
+            self.open_sftp_tab(None, cx);
+            return;
+        }
         if let Some(existing) = self.tabs.iter().find(|t| t.kind == kind) {
             self.active_tab_id = Some(existing.id);
             if kind == SessionKind::Logs {
@@ -412,7 +464,6 @@ impl HyperShellWorkspace {
         let tab_id = self.next_tab_id;
         self.next_tab_id += 1;
         let body = match kind {
-            SessionKind::Sftp => TabBody::Sftp,
             SessionKind::Monitor => TabBody::Monitor,
             SessionKind::Ops => TabBody::Ops,
             SessionKind::Logs => TabBody::Logs,
@@ -684,9 +735,6 @@ impl HyperShellWorkspace {
                 .storage
                 .append_log("INFO", "ssh", &format!("Saved host: {name}"), None);
             self.ssh_hosts = self.storage.list_hosts().unwrap_or_default();
-            if self.sftp_state.host_id.is_none() {
-                self.sftp_state.host_id = Some(entry.id.clone());
-            }
             if self.ops_state.host_id.is_none() {
                 self.ops_state.host_id = Some(entry.id);
             }
@@ -726,33 +774,57 @@ impl HyperShellWorkspace {
         cx.notify();
     }
 
-    pub(crate) fn sftp_refresh_remote(&mut self, cx: &mut Context<Self>) {
-        let Some(host_id) = self.sftp_state.host_id.clone() else {
-            self.sftp_state.status = "No SSH host selected".into();
+    pub(crate) fn sftp_state_mut(&mut self, tab_id: usize) -> Option<&mut SftpState> {
+        self.tabs.iter_mut().find(|t| t.id == tab_id).and_then(|t| match &mut t.body {
+            TabBody::Sftp(state) => Some(state),
+            _ => None,
+        })
+    }
+
+    pub(crate) fn sftp_refresh_remote(&mut self, tab_id: usize, cx: &mut Context<Self>) {
+        let Some((host_id, remote_dir)) = self.sftp_state_mut(tab_id).map(|s| (s.host_id.clone(), s.remote_dir.clone())) else {
+            return;
+        };
+        let Some(host_id) = host_id else {
+            if let Some(s) = self.sftp_state_mut(tab_id) {
+                s.status = "No SSH host selected".into();
+            }
             cx.notify();
             return;
         };
         let Some(host) = self.ssh_hosts.iter().find(|h| h.id == host_id).cloned() else {
             return;
         };
-        let remote_dir = self.sftp_state.remote_dir.clone();
+        if let Some(tab) = self.tabs.iter_mut().find(|t| t.id == tab_id) {
+            tab.title = format!("SFTP · {}", host.name).into();
+        }
         match sftp_list_dir(&host, &remote_dir) {
             Ok(entries) => {
-                self.sftp_state.status = format!("{} items in {}", entries.len(), remote_dir);
-                self.sftp_state.remote_entries = entries;
+                if let Some(s) = self.sftp_state_mut(tab_id) {
+                    s.status = format!("{} items in {}", entries.len(), remote_dir);
+                    s.remote_entries = entries;
+                }
             }
             Err(err) => {
-                self.sftp_state.status = format!("SFTP error: {err:#}");
-                let _ = self
-                    .storage
-                    .append_log("ERROR", "sftp", &self.sftp_state.status, None);
+                let msg = format!("SFTP error: {err:#}");
+                let _ = self.storage.append_log("ERROR", "sftp", &msg, None);
+                if let Some(s) = self.sftp_state_mut(tab_id) {
+                    s.status = msg;
+                }
             }
         }
         cx.notify();
     }
 
-    pub(crate) fn sftp_upload_local_file(&mut self, local_path: PathBuf, cx: &mut Context<Self>) {
-        let Some(host_id) = self.sftp_state.host_id.clone() else {
+    pub(crate) fn sftp_upload_local_file(
+        &mut self,
+        tab_id: usize,
+        local_path: PathBuf,
+        cx: &mut Context<Self>,
+    ) {
+        let Some((Some(host_id), remote_dir)) =
+            self.sftp_state_mut(tab_id).map(|s| (s.host_id.clone(), s.remote_dir.clone()))
+        else {
             return;
         };
         let Some(host) = self.ssh_hosts.iter().find(|h| h.id == host_id).cloned() else {
@@ -762,7 +834,7 @@ impl HyperShellWorkspace {
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_else(|| "upload.bin".into());
-        let base = self.sftp_state.remote_dir.trim_end_matches('/');
+        let base = remote_dir.trim_end_matches('/');
         let remote_path = if base.is_empty() {
             format!("/{file_name}")
         } else {
@@ -770,14 +842,17 @@ impl HyperShellWorkspace {
         };
         match sftp_upload_file(&host, &local_path, &remote_path) {
             Ok(bytes) => {
-                self.sftp_state.status = format!("Uploaded {file_name} ({bytes} B)");
-                let _ = self
-                    .storage
-                    .append_log("INFO", "sftp", &self.sftp_state.status, None);
-                self.sftp_refresh_remote(cx);
+                let msg = format!("Uploaded {file_name} ({bytes} B)");
+                let _ = self.storage.append_log("INFO", "sftp", &msg, None);
+                if let Some(s) = self.sftp_state_mut(tab_id) {
+                    s.status = msg;
+                }
+                self.sftp_refresh_remote(tab_id, cx);
             }
             Err(err) => {
-                self.sftp_state.status = format!("Upload failed: {err:#}");
+                if let Some(s) = self.sftp_state_mut(tab_id) {
+                    s.status = format!("Upload failed: {err:#}");
+                }
                 cx.notify();
             }
         }
@@ -785,27 +860,33 @@ impl HyperShellWorkspace {
 
     pub(crate) fn sftp_download_remote_file(
         &mut self,
+        tab_id: usize,
         remote_path: String,
         name: String,
         cx: &mut Context<Self>,
     ) {
-        let Some(host_id) = self.sftp_state.host_id.clone() else {
+        let Some((Some(host_id), local_dir)) =
+            self.sftp_state_mut(tab_id).map(|s| (s.host_id.clone(), s.local_dir.clone()))
+        else {
             return;
         };
         let Some(host) = self.ssh_hosts.iter().find(|h| h.id == host_id).cloned() else {
             return;
         };
-        let local_dest = self.sftp_state.local_dir.join(&name);
+        let local_dest = local_dir.join(&name);
         match sftp_download_file(&host, &remote_path, &local_dest) {
             Ok(bytes) => {
-                self.sftp_state.status = format!("Downloaded {name} ({bytes} B)");
-                self.sftp_state.local_entries = list_local_dir(&self.sftp_state.local_dir);
-                let _ = self
-                    .storage
-                    .append_log("INFO", "sftp", &self.sftp_state.status, None);
+                let msg = format!("Downloaded {name} ({bytes} B)");
+                let _ = self.storage.append_log("INFO", "sftp", &msg, None);
+                if let Some(s) = self.sftp_state_mut(tab_id) {
+                    s.status = msg;
+                    s.local_entries = list_local_dir(&s.local_dir);
+                }
             }
             Err(err) => {
-                self.sftp_state.status = format!("Download failed: {err:#}");
+                if let Some(s) = self.sftp_state_mut(tab_id) {
+                    s.status = format!("Download failed: {err:#}");
+                }
             }
         }
         cx.notify();
@@ -813,11 +894,12 @@ impl HyperShellWorkspace {
 
     pub(crate) fn sftp_delete_remote(
         &mut self,
+        tab_id: usize,
         remote_path: String,
         is_dir: bool,
         cx: &mut Context<Self>,
     ) {
-        let Some(host_id) = self.sftp_state.host_id.clone() else {
+        let Some(Some(host_id)) = self.sftp_state_mut(tab_id).map(|s| s.host_id.clone()) else {
             return;
         };
         let Some(host) = self.ssh_hosts.iter().find(|h| h.id == host_id).cloned() else {
@@ -825,11 +907,15 @@ impl HyperShellWorkspace {
         };
         match sftp_remove(&host, &remote_path, is_dir) {
             Ok(()) => {
-                self.sftp_state.status = format!("Deleted {remote_path}");
-                self.sftp_refresh_remote(cx);
+                if let Some(s) = self.sftp_state_mut(tab_id) {
+                    s.status = format!("Deleted {remote_path}");
+                }
+                self.sftp_refresh_remote(tab_id, cx);
             }
             Err(err) => {
-                self.sftp_state.status = format!("Delete failed: {err:#}");
+                if let Some(s) = self.sftp_state_mut(tab_id) {
+                    s.status = format!("Delete failed: {err:#}");
+                }
                 cx.notify();
             }
         }
@@ -1681,6 +1767,7 @@ impl Render for HyperShellWorkspace {
                 for (idx, host) in self.ssh_hosts.iter().enumerate() {
                     let host_for_open = host.clone();
                     let host_for_edit = host.clone();
+                    let host_id_for_sftp = host.id.clone();
                     let dot_color = parse_hex_color(&host.color, theme.success);
                     ssh_section = ssh_section.child(
                         div()
@@ -1691,7 +1778,7 @@ impl Render for HyperShellWorkspace {
                             .flex()
                             .items_center()
                             .justify_between()
-                            .gap(px(6.0))
+                            .gap(px(4.0))
                             .cursor_pointer()
                             .hover(move |s| s.bg(rgb(theme.bg_hover)))
                             .on_mouse_down(
@@ -1727,22 +1814,47 @@ impl Render for HyperShellWorkspace {
                             )
                             .child(
                                 div()
-                                    .id(("edit-host", idx))
-                                    .w(px(20.0))
-                                    .h(px(20.0))
-                                    .rounded(px(4.0))
                                     .flex()
                                     .items_center()
-                                    .justify_center()
-                                    .hover(move |s| s.bg(rgb(theme.bg_active)))
-                                    .on_mouse_down(
-                                        MouseButton::Left,
-                                        cx.listener(move |this, _ev, window, cx| {
-                                            cx.stop_propagation();
-                                            this.open_host_form(Some(&host_for_edit), window, cx);
-                                        }),
+                                    .gap(px(2.0))
+                                    .child(
+                                        div()
+                                            .id(("sftp-host-quick", idx))
+                                            .w(px(20.0))
+                                            .h(px(20.0))
+                                            .rounded(px(4.0))
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
+                                            .hover(move |s| s.bg(rgb(theme.bg_active)))
+                                            .on_mouse_down(
+                                                MouseButton::Left,
+                                                cx.listener(move |this, _ev, _window, cx| {
+                                                    cx.stop_propagation();
+                                                    this.open_sftp_tab(Some(host_id_for_sftp.clone()), cx);
+                                                }),
+                                            )
+                                            .child(icon(ICON_FOLDER, 11.0, theme.accent)),
                                     )
-                                    .child(icon(ICON_EDIT, 11.0, theme.text_muted)),
+                                    .child(
+                                        div()
+                                            .id(("edit-host", idx))
+                                            .w(px(20.0))
+                                            .h(px(20.0))
+                                            .rounded(px(4.0))
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
+                                            .hover(move |s| s.bg(rgb(theme.bg_active)))
+                                            .on_mouse_down(
+                                                MouseButton::Left,
+                                                cx.listener(move |this, _ev, window, cx| {
+                                                    cx.stop_propagation();
+                                                    this.open_host_form(Some(&host_for_edit), window, cx);
+                                                }),
+                                            )
+                                            .child(icon(ICON_EDIT, 11.0, theme.text_muted)),
+                                    ),
                             ),
                     );
                 }
@@ -1978,7 +2090,10 @@ impl Render for HyperShellWorkspace {
                         div().flex_1().min_h_0().w_full().child(primary)
                     }
                 }
-                TabBody::Sftp => self.render_sftp_panel(theme, locale, cx),
+                TabBody::Sftp(state) => {
+                    let tab_id = self.tabs[idx].id;
+                    self.render_sftp_panel(tab_id, state, theme, locale, cx)
+                }
                 TabBody::Monitor => self.render_monitor_panel(theme, locale, cx),
                 TabBody::Ops => self.render_ops_panel(theme, locale, cx),
                 TabBody::Logs => self.render_logs_panel(theme, locale, cx),
