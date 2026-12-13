@@ -1,10 +1,13 @@
-use crate::{connect_and_auth, runtime};
+use crate::{SshClientHandler, connect_and_auth, runtime};
 use anyhow::{Context, Result};
 use hypershell_core::SshHostEntry;
 use russh_sftp::client::SftpSession;
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::path::Path;
+use std::sync::{Arc, OnceLock};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::sync::Mutex as TokioMutex;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RemoteFileEntry {
@@ -16,19 +19,56 @@ pub struct RemoteFileEntry {
     pub modified: u32,
 }
 
-async fn open_sftp(host: &SshHostEntry) -> Result<(russh::client::Handle<crate::SshClientHandler>, SftpSession)> {
+struct PooledSftp {
+    _session: russh::client::Handle<SshClientHandler>,
+    sftp: SftpSession,
+}
+
+static SFTP_POOL: OnceLock<TokioMutex<HashMap<String, Arc<TokioMutex<PooledSftp>>>>> =
+    OnceLock::new();
+
+fn pool() -> &'static TokioMutex<HashMap<String, Arc<TokioMutex<PooledSftp>>>> {
+    SFTP_POOL.get_or_init(|| TokioMutex::new(HashMap::new()))
+}
+
+async fn open_fresh_sftp(host: &SshHostEntry) -> Result<PooledSftp> {
     let session = connect_and_auth(host).await?;
     let channel = session.channel_open_session().await?;
     channel.request_subsystem(true, "sftp").await?;
     let sftp = SftpSession::new(channel.into_stream())
         .await
         .context("Failed to initialize SFTP subsystem")?;
-    Ok((session, sftp))
+    Ok(PooledSftp {
+        _session: session,
+        sftp,
+    })
 }
 
-pub async fn sftp_list_dir_async(host: &SshHostEntry, remote_path: &str) -> Result<Vec<RemoteFileEntry>> {
-    let (session, sftp) = open_sftp(host).await?;
-    let dir = sftp
+async fn get_pooled_sftp(host: &SshHostEntry) -> Result<Arc<TokioMutex<PooledSftp>>> {
+    let key = format!("{}@{}:{}", host.username, host.hostname, host.port);
+    {
+        let map = pool().lock().await;
+        if let Some(existing) = map.get(&key) {
+            return Ok(existing.clone());
+        }
+    }
+    let fresh = Arc::new(TokioMutex::new(open_fresh_sftp(host).await?));
+    let mut map = pool().lock().await;
+    map.insert(key, fresh.clone());
+    Ok(fresh)
+}
+
+async fn evict_pooled_sftp(host: &SshHostEntry) {
+    let key = format!("{}@{}:{}", host.username, host.hostname, host.port);
+    let mut map = pool().lock().await;
+    map.remove(&key);
+}
+
+async fn list_dir_once(host: &SshHostEntry, remote_path: &str) -> Result<Vec<RemoteFileEntry>> {
+    let entry_arc = get_pooled_sftp(host).await?;
+    let guard = entry_arc.lock().await;
+    let dir = guard
+        .sftp
         .read_dir(remote_path)
         .await
         .with_context(|| format!("Failed to list remote directory {}", remote_path))?;
@@ -56,49 +96,78 @@ pub async fn sftp_list_dir_async(host: &SshHostEntry, remote_path: &str) -> Resu
         .collect();
 
     entries.sort_by(|a, b| b.is_dir.cmp(&a.is_dir).then_with(|| a.name.cmp(&b.name)));
-    let _ = sftp.close().await;
-    let _ = session
-        .disconnect(russh::Disconnect::ByApplication, "done", "en")
-        .await;
     Ok(entries)
+}
+
+pub async fn sftp_list_dir_async(
+    host: &SshHostEntry,
+    remote_path: &str,
+) -> Result<Vec<RemoteFileEntry>> {
+    match list_dir_once(host, remote_path).await {
+        Ok(list) => Ok(list),
+        Err(_) => {
+            evict_pooled_sftp(host).await;
+            list_dir_once(host, remote_path).await
+        }
+    }
 }
 
 pub fn sftp_list_dir(host: &SshHostEntry, remote_path: &str) -> Result<Vec<RemoteFileEntry>> {
     runtime().block_on(sftp_list_dir_async(host, remote_path))
 }
 
-pub async fn sftp_read_file_async(host: &SshHostEntry, remote_path: &str) -> Result<Vec<u8>> {
-    let (session, sftp) = open_sftp(host).await?;
-    let mut file = sftp
+async fn read_file_once(host: &SshHostEntry, remote_path: &str) -> Result<Vec<u8>> {
+    let entry_arc = get_pooled_sftp(host).await?;
+    let guard = entry_arc.lock().await;
+    let mut file = guard
+        .sftp
         .open(remote_path)
         .await
         .with_context(|| format!("Failed to open remote file {}", remote_path))?;
     let mut buf = Vec::new();
     file.read_to_end(&mut buf).await?;
-    let _ = sftp.close().await;
-    let _ = session
-        .disconnect(russh::Disconnect::ByApplication, "done", "en")
-        .await;
     Ok(buf)
+}
+
+pub async fn sftp_read_file_async(host: &SshHostEntry, remote_path: &str) -> Result<Vec<u8>> {
+    match read_file_once(host, remote_path).await {
+        Ok(b) => Ok(b),
+        Err(_) => {
+            evict_pooled_sftp(host).await;
+            read_file_once(host, remote_path).await
+        }
+    }
 }
 
 pub fn sftp_read_file(host: &SshHostEntry, remote_path: &str) -> Result<Vec<u8>> {
     runtime().block_on(sftp_read_file_async(host, remote_path))
 }
 
-pub async fn sftp_write_file_async(host: &SshHostEntry, remote_path: &str, data: &[u8]) -> Result<()> {
-    let (session, sftp) = open_sftp(host).await?;
-    let mut file = sftp
+async fn write_file_once(host: &SshHostEntry, remote_path: &str, data: &[u8]) -> Result<()> {
+    let entry_arc = get_pooled_sftp(host).await?;
+    let guard = entry_arc.lock().await;
+    let mut file = guard
+        .sftp
         .create(remote_path)
         .await
         .with_context(|| format!("Failed to create remote file {}", remote_path))?;
     file.write_all(data).await?;
     file.flush().await?;
-    let _ = sftp.close().await;
-    let _ = session
-        .disconnect(russh::Disconnect::ByApplication, "done", "en")
-        .await;
     Ok(())
+}
+
+pub async fn sftp_write_file_async(
+    host: &SshHostEntry,
+    remote_path: &str,
+    data: &[u8],
+) -> Result<()> {
+    match write_file_once(host, remote_path, data).await {
+        Ok(()) => Ok(()),
+        Err(_) => {
+            evict_pooled_sftp(host).await;
+            write_file_once(host, remote_path, data).await
+        }
+    }
 }
 
 pub fn sftp_write_file(host: &SshHostEntry, remote_path: &str, data: &[u8]) -> Result<()> {
@@ -118,7 +187,11 @@ pub async fn sftp_upload_file_async(
     Ok(len)
 }
 
-pub fn sftp_upload_file(host: &SshHostEntry, local_path: &Path, remote_path: &str) -> Result<usize> {
+pub fn sftp_upload_file(
+    host: &SshHostEntry,
+    local_path: &Path,
+    remote_path: &str,
+) -> Result<usize> {
     runtime().block_on(sftp_upload_file_async(host, local_path, remote_path))
 }
 
@@ -137,19 +210,22 @@ pub async fn sftp_download_file_async(
     Ok(data.len())
 }
 
-pub fn sftp_download_file(host: &SshHostEntry, remote_path: &str, local_path: &Path) -> Result<usize> {
+pub fn sftp_download_file(
+    host: &SshHostEntry,
+    remote_path: &str,
+    local_path: &Path,
+) -> Result<usize> {
     runtime().block_on(sftp_download_file_async(host, remote_path, local_path))
 }
 
 pub async fn sftp_mkdir_async(host: &SshHostEntry, remote_path: &str) -> Result<()> {
-    let (session, sftp) = open_sftp(host).await?;
-    sftp.create_dir(remote_path)
+    let entry_arc = get_pooled_sftp(host).await?;
+    let guard = entry_arc.lock().await;
+    guard
+        .sftp
+        .create_dir(remote_path)
         .await
         .with_context(|| format!("Failed to mkdir {}", remote_path))?;
-    let _ = sftp.close().await;
-    let _ = session
-        .disconnect(russh::Disconnect::ByApplication, "done", "en")
-        .await;
     Ok(())
 }
 
@@ -157,17 +233,18 @@ pub fn sftp_mkdir(host: &SshHostEntry, remote_path: &str) -> Result<()> {
     runtime().block_on(sftp_mkdir_async(host, remote_path))
 }
 
-pub async fn sftp_remove_async(host: &SshHostEntry, remote_path: &str, is_dir: bool) -> Result<()> {
-    let (session, sftp) = open_sftp(host).await?;
+pub async fn sftp_remove_async(
+    host: &SshHostEntry,
+    remote_path: &str,
+    is_dir: bool,
+) -> Result<()> {
+    let entry_arc = get_pooled_sftp(host).await?;
+    let guard = entry_arc.lock().await;
     if is_dir {
-        sftp.remove_dir(remote_path).await?;
+        guard.sftp.remove_dir(remote_path).await?;
     } else {
-        sftp.remove_file(remote_path).await?;
+        guard.sftp.remove_file(remote_path).await?;
     }
-    let _ = sftp.close().await;
-    let _ = session
-        .disconnect(russh::Disconnect::ByApplication, "done", "en")
-        .await;
     Ok(())
 }
 

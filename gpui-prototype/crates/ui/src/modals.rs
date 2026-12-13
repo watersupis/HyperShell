@@ -1,13 +1,14 @@
 use crate::icons::{
-    ICON_CLOSE, ICON_COPY, ICON_LOGS, ICON_PALETTE, ICON_SERVER, ICON_SETTINGS, ICON_TERMINAL,
-    icon,
+    ICON_BOX, ICON_CLOSE, ICON_COPY, ICON_LOGS, ICON_PALETTE, ICON_SERVER, ICON_SETTINGS,
+    ICON_TERMINAL, icon,
 };
 use crate::workspace::{ActiveModal, HyperShellWorkspace, SessionKind, SettingsSection, parse_hex_color};
 use gpui::{
-    Context, Div, FontWeight, InteractiveElement, MouseButton, ParentElement, Styled, div, px,
-    rgba, rgb,
+    Context, Div, FontWeight, InteractiveElement, MouseButton, ParentElement,
+    StatefulInteractiveElement, Styled, div, px, rgb, rgba,
 };
 use hypershell_core::{AppTheme, Locale, ThemeVariant, all_themes, db_path, t};
+use hypershell_plugins::external_plugins_dir;
 
 const HOST_COLORS: &[&str] = &[
     "#059669", "#0284c7", "#0891b2", "#7c3aed", "#db2777", "#f97316", "#ef4444",
@@ -426,6 +427,160 @@ impl HyperShellWorkspace {
                             .child("自动优先使用 Nerd Font（CaskaydiaMono Nerd Font Mono）+ Microsoft YaHei UI 中文字体回退。"),
                     )
             }
+            SettingsSection::Plugins => {
+                let mut list = div()
+                    .id("plugins-scroll")
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .flex_col()
+                    .gap(px(6.0))
+                    .overflow_y_scroll();
+
+                for (idx, plugin) in self.plugins.iter().enumerate() {
+                    let pid = plugin.id.clone();
+                    let enabled = self.is_plugin_enabled(&plugin.id);
+                    let run_plugin = plugin.clone();
+                    let has_cmd = plugin.command.is_some();
+                    list = list.child(
+                        div()
+                            .id(("plugin-row", idx))
+                            .px(px(10.0))
+                            .py(px(8.0))
+                            .rounded(px(6.0))
+                            .bg(rgb(theme.bg_canvas))
+                            .border_1()
+                            .border_color(rgb(theme.border))
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .gap(px(8.0))
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .flex_1()
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(2.0))
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .gap(px(6.0))
+                                            .child(
+                                                div()
+                                                    .text_xs()
+                                                    .font_weight(FontWeight::SEMIBOLD)
+                                                    .text_color(rgb(theme.text_primary))
+                                                    .child(plugin.name.clone()),
+                                            )
+                                            .child(
+                                                div()
+                                                    .px(px(5.0))
+                                                    .py(px(1.0))
+                                                    .rounded(px(3.0))
+                                                    .bg(rgb(theme.bg_active))
+                                                    .text_size(px(10.0))
+                                                    .text_color(rgb(theme.accent))
+                                                    .child(if plugin.builtin {
+                                                        format!("内置 · v{}", plugin.version)
+                                                    } else {
+                                                        format!("外部 · v{}", plugin.version)
+                                                    }),
+                                            ),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_size(px(11.0))
+                                            .text_color(rgb(theme.text_muted))
+                                            .child(plugin.description.clone()),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(6.0))
+                                    .child(if has_cmd && enabled {
+                                        div()
+                                            .id(("plugin-run", idx))
+                                            .px(px(8.0))
+                                            .py(px(3.0))
+                                            .rounded(px(4.0))
+                                            .border_1()
+                                            .border_color(rgb(theme.accent))
+                                            .text_size(px(11.0))
+                                            .text_color(rgb(theme.accent))
+                                            .cursor_pointer()
+                                            .on_mouse_down(
+                                                MouseButton::Left,
+                                                cx.listener(move |this, _ev, _window, cx| {
+                                                    this.run_plugin_async(run_plugin.clone(), cx);
+                                                }),
+                                            )
+                                            .child("运行")
+                                    } else {
+                                        div().id(("plugin-run-empty", idx))
+                                    })
+                                    .child(
+                                        div()
+                                            .id(("plugin-toggle", idx))
+                                            .px(px(9.0))
+                                            .py(px(3.0))
+                                            .rounded(px(4.0))
+                                            .bg(rgb(if enabled { theme.accent } else { theme.bg_hover }))
+                                            .text_size(px(11.0))
+                                            .text_color(rgb(if enabled { 0xffffff } else { theme.text_muted }))
+                                            .cursor_pointer()
+                                            .on_mouse_down(
+                                                MouseButton::Left,
+                                                cx.listener(move |this, _ev, _window, cx| {
+                                                    this.toggle_plugin(&pid, cx);
+                                                }),
+                                            )
+                                            .child(if enabled { "已启用" } else { "已禁用" }),
+                                    ),
+                            ),
+                    );
+                }
+
+                div()
+                    .h_full()
+                    .flex()
+                    .flex_col()
+                    .gap(px(8.0))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .child(
+                                div()
+                                    .text_size(px(11.0))
+                                    .text_color(rgb(theme.text_muted))
+                                    .child(format!("外部插件目录：{}", external_plugins_dir().display())),
+                            )
+                            .child(
+                                div()
+                                    .id("reload-plugins-btn")
+                                    .px(px(8.0))
+                                    .py(px(3.0))
+                                    .rounded(px(4.0))
+                                    .border_1()
+                                    .border_color(rgb(theme.border))
+                                    .text_xs()
+                                    .cursor_pointer()
+                                    .on_mouse_down(
+                                        MouseButton::Left,
+                                        cx.listener(|this, _ev, _window, cx| {
+                                            this.reload_plugins(cx);
+                                        }),
+                                    )
+                                    .child(t(locale, "Refresh")),
+                            ),
+                    )
+                    .child(list)
+            }
             SettingsSection::Mcp => {
                 let running = self.mcp_handle.is_some();
                 let url = format!("http://{}:{}/mcp", self.settings.mcp.host, self.settings.mcp.port);
@@ -637,10 +792,11 @@ impl HyperShellWorkspace {
                             .gap(px(4.0))
                             .child(nav_item("set-app", "Appearance", SettingsSection::Appearance, ICON_PALETTE))
                             .child(nav_item("set-term", "Terminal", SettingsSection::Terminal, ICON_TERMINAL))
+                            .child(nav_item("set-plugins", "Plugins", SettingsSection::Plugins, ICON_BOX))
                             .child(nav_item("set-mcp", "MCP", SettingsSection::Mcp, ICON_SERVER))
                             .child(nav_item("set-about", "About", SettingsSection::About, ICON_SETTINGS)),
                     )
-                    .child(div().flex_1().p(px(16.0)).child(right_pane)),
+                    .child(div().flex_1().min_h_0().overflow_hidden().p(px(16.0)).child(right_pane)),
             )
     }
 

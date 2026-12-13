@@ -140,6 +140,8 @@ pub struct AppSettings {
     pub font_family: Option<String>,
     #[serde(default)]
     pub mcp: McpSettings,
+    #[serde(default)]
+    pub disabled_plugins: Vec<String>,
 }
 
 impl Default for AppSettings {
@@ -152,6 +154,7 @@ impl Default for AppSettings {
             font_size: 14.0,
             font_family: None,
             mcp: McpSettings::default(),
+            disabled_plugins: Vec::new(),
         }
     }
 }

@@ -10,6 +10,7 @@ dirs.workspace = true
 gpui.workspace = true
 hypershell-core = { path = "../core" }
 hypershell-mcp = { path = "../mcp" }
+hypershell-plugins = { path = "../plugins" }
 hypershell-ssh = { path = "../ssh" }
 hypershell-storage = { path = "../storage" }
 hypershell-terminal = { path = "../terminal" }

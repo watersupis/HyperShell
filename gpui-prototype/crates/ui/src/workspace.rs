@@ -14,6 +14,7 @@ use hypershell_core::{
     theme_by_id,
 };
 use hypershell_mcp::{McpServerHandle, spawn_mcp_server_background};
+use hypershell_plugins::{PluginDescriptor, list_all_plugins, run_external_plugin};
 use hypershell_ssh::{
     DockerContainer, HostMetrics, RemoteFileEntry, RemotePort, RemoteProcess, TunnelHandle,
     docker_action, fetch_docker_containers, fetch_host_metrics, fetch_ports, fetch_process_cwd,
@@ -120,6 +121,7 @@ pub(crate) struct WorkspaceTab {
 pub(crate) enum SettingsSection {
     Appearance,
     Terminal,
+    Plugins,
     Mcp,
     About,
 }
@@ -197,6 +199,7 @@ pub struct HyperShellWorkspace {
     pub(crate) ssh_expanded: bool,
     pub(crate) local_shells: Vec<LocalShellProfile>,
     pub(crate) ssh_hosts: Vec<SshHostEntry>,
+    pub(crate) plugins: Vec<PluginDescriptor>,
     pub(crate) tunnels: Vec<TunnelProfile>,
     pub(crate) active_tunnels: HashMap<String, TunnelHandle>,
     pub(crate) logs: Vec<SystemLogEntry>,
@@ -221,6 +224,7 @@ impl HyperShellWorkspace {
         let settings = storage.load_settings();
         let local_shells = detect_local_shells();
         let ssh_hosts = storage.list_hosts().unwrap_or_default();
+        let plugins = list_all_plugins();
         let tunnels = storage.list_tunnels().unwrap_or_default();
         let _ = storage.append_log("INFO", "app", "HyperShell GPUI started", None);
 
@@ -247,6 +251,7 @@ impl HyperShellWorkspace {
             ssh_expanded: true,
             local_shells,
             ssh_hosts,
+            plugins,
             tunnels,
             active_tunnels: HashMap::new(),
             logs,
@@ -439,7 +444,64 @@ impl HyperShellWorkspace {
             body: TabBody::Sftp(state),
         });
         self.active_tab_id = Some(tab_id);
+        if resolved_host.is_some() {
+            self.sftp_refresh_remote(tab_id, cx);
+        } else {
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn is_plugin_enabled(&self, plugin_id: &str) -> bool {
+        !self.settings.disabled_plugins.iter().any(|id| id == plugin_id)
+    }
+
+    pub(crate) fn toggle_plugin(&mut self, plugin_id: &str, cx: &mut Context<Self>) {
+        if let Some(pos) = self
+            .settings
+            .disabled_plugins
+            .iter()
+            .position(|id| id == plugin_id)
+        {
+            self.settings.disabled_plugins.remove(pos);
+        } else {
+            self.settings.disabled_plugins.push(plugin_id.to_string());
+        }
+        self.persist_settings();
         cx.notify();
+    }
+
+    pub(crate) fn reload_plugins(&mut self, cx: &mut Context<Self>) {
+        self.plugins = list_all_plugins();
+        self.status_message = format!("Loaded {} plugin(s)", self.plugins.len()).into();
+        cx.notify();
+    }
+
+    pub(crate) fn run_plugin_async(&mut self, plugin: PluginDescriptor, cx: &mut Context<Self>) {
+        let storage = self.storage.clone();
+        self.status_message = format!("Running plugin {}...", plugin.name).into();
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move { run_external_plugin(&plugin) })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                match result {
+                    Ok(out) => {
+                        let summary = out.lines().next().unwrap_or("Plugin finished").to_string();
+                        let _ = storage.append_log("INFO", "plugin", &summary, Some(&out));
+                        this.status_message = summary.into();
+                    }
+                    Err(e) => {
+                        let msg = format!("Plugin error: {e:#}");
+                        let _ = storage.append_log("ERROR", "plugin", &msg, None);
+                        this.status_message = msg.into();
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     pub(crate) fn open_singleton_tab(
@@ -782,7 +844,10 @@ impl HyperShellWorkspace {
     }
 
     pub(crate) fn sftp_refresh_remote(&mut self, tab_id: usize, cx: &mut Context<Self>) {
-        let Some((host_id, remote_dir)) = self.sftp_state_mut(tab_id).map(|s| (s.host_id.clone(), s.remote_dir.clone())) else {
+        let Some((host_id, remote_dir)) = self
+            .sftp_state_mut(tab_id)
+            .map(|s| (s.host_id.clone(), s.remote_dir.clone()))
+        else {
             return;
         };
         let Some(host_id) = host_id else {
@@ -798,22 +863,38 @@ impl HyperShellWorkspace {
         if let Some(tab) = self.tabs.iter_mut().find(|t| t.id == tab_id) {
             tab.title = format!("SFTP · {}", host.name).into();
         }
-        match sftp_list_dir(&host, &remote_dir) {
-            Ok(entries) => {
-                if let Some(s) = self.sftp_state_mut(tab_id) {
-                    s.status = format!("{} items in {}", entries.len(), remote_dir);
-                    s.remote_entries = entries;
-                }
-            }
-            Err(err) => {
-                let msg = format!("SFTP error: {err:#}");
-                let _ = self.storage.append_log("ERROR", "sftp", &msg, None);
-                if let Some(s) = self.sftp_state_mut(tab_id) {
-                    s.status = msg;
-                }
-            }
+        if let Some(s) = self.sftp_state_mut(tab_id) {
+            s.status = format!("Loading {}...", remote_dir);
         }
         cx.notify();
+
+        let storage = self.storage.clone();
+        let dir_clone = remote_dir.clone();
+        cx.spawn(async move |this, cx| {
+            let res = cx
+                .background_executor()
+                .spawn(async move { sftp_list_dir(&host, &dir_clone) })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                match res {
+                    Ok(entries) => {
+                        if let Some(s) = this.sftp_state_mut(tab_id) {
+                            s.status = format!("{} items in {}", entries.len(), remote_dir);
+                            s.remote_entries = entries;
+                        }
+                    }
+                    Err(err) => {
+                        let msg = format!("SFTP error: {err:#}");
+                        let _ = storage.append_log("ERROR", "sftp", &msg, None);
+                        if let Some(s) = this.sftp_state_mut(tab_id) {
+                            s.status = msg;
+                        }
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     pub(crate) fn sftp_upload_local_file(
@@ -822,8 +903,9 @@ impl HyperShellWorkspace {
         local_path: PathBuf,
         cx: &mut Context<Self>,
     ) {
-        let Some((Some(host_id), remote_dir)) =
-            self.sftp_state_mut(tab_id).map(|s| (s.host_id.clone(), s.remote_dir.clone()))
+        let Some((Some(host_id), remote_dir)) = self
+            .sftp_state_mut(tab_id)
+            .map(|s| (s.host_id.clone(), s.remote_dir.clone()))
         else {
             return;
         };
@@ -840,22 +922,35 @@ impl HyperShellWorkspace {
         } else {
             format!("{base}/{file_name}")
         };
-        match sftp_upload_file(&host, &local_path, &remote_path) {
-            Ok(bytes) => {
-                let msg = format!("Uploaded {file_name} ({bytes} B)");
-                let _ = self.storage.append_log("INFO", "sftp", &msg, None);
-                if let Some(s) = self.sftp_state_mut(tab_id) {
-                    s.status = msg;
-                }
-                self.sftp_refresh_remote(tab_id, cx);
-            }
-            Err(err) => {
-                if let Some(s) = self.sftp_state_mut(tab_id) {
-                    s.status = format!("Upload failed: {err:#}");
-                }
-                cx.notify();
-            }
+        if let Some(s) = self.sftp_state_mut(tab_id) {
+            s.status = format!("Uploading {file_name}...");
         }
+        cx.notify();
+
+        let storage = self.storage.clone();
+        cx.spawn(async move |this, cx| {
+            let res = cx
+                .background_executor()
+                .spawn(async move { sftp_upload_file(&host, &local_path, &remote_path) })
+                .await;
+            let _ = this.update(cx, |this, cx| match res {
+                Ok(bytes) => {
+                    let msg = format!("Uploaded {file_name} ({bytes} B)");
+                    let _ = storage.append_log("INFO", "sftp", &msg, None);
+                    if let Some(s) = this.sftp_state_mut(tab_id) {
+                        s.status = msg;
+                    }
+                    this.sftp_refresh_remote(tab_id, cx);
+                }
+                Err(err) => {
+                    if let Some(s) = this.sftp_state_mut(tab_id) {
+                        s.status = format!("Upload failed: {err:#}");
+                    }
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
     }
 
     pub(crate) fn sftp_download_remote_file(
@@ -865,8 +960,9 @@ impl HyperShellWorkspace {
         name: String,
         cx: &mut Context<Self>,
     ) {
-        let Some((Some(host_id), local_dir)) =
-            self.sftp_state_mut(tab_id).map(|s| (s.host_id.clone(), s.local_dir.clone()))
+        let Some((Some(host_id), local_dir)) = self
+            .sftp_state_mut(tab_id)
+            .map(|s| (s.host_id.clone(), s.local_dir.clone()))
         else {
             return;
         };
@@ -874,22 +970,37 @@ impl HyperShellWorkspace {
             return;
         };
         let local_dest = local_dir.join(&name);
-        match sftp_download_file(&host, &remote_path, &local_dest) {
-            Ok(bytes) => {
-                let msg = format!("Downloaded {name} ({bytes} B)");
-                let _ = self.storage.append_log("INFO", "sftp", &msg, None);
-                if let Some(s) = self.sftp_state_mut(tab_id) {
-                    s.status = msg;
-                    s.local_entries = list_local_dir(&s.local_dir);
-                }
-            }
-            Err(err) => {
-                if let Some(s) = self.sftp_state_mut(tab_id) {
-                    s.status = format!("Download failed: {err:#}");
-                }
-            }
+        if let Some(s) = self.sftp_state_mut(tab_id) {
+            s.status = format!("Downloading {name}...");
         }
         cx.notify();
+
+        let storage = self.storage.clone();
+        cx.spawn(async move |this, cx| {
+            let res = cx
+                .background_executor()
+                .spawn(async move { sftp_download_file(&host, &remote_path, &local_dest) })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                match res {
+                    Ok(bytes) => {
+                        let msg = format!("Downloaded {name} ({bytes} B)");
+                        let _ = storage.append_log("INFO", "sftp", &msg, None);
+                        if let Some(s) = this.sftp_state_mut(tab_id) {
+                            s.status = msg;
+                            s.local_entries = list_local_dir(&s.local_dir);
+                        }
+                    }
+                    Err(err) => {
+                        if let Some(s) = this.sftp_state_mut(tab_id) {
+                            s.status = format!("Download failed: {err:#}");
+                        }
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     pub(crate) fn sftp_delete_remote(
@@ -905,43 +1016,74 @@ impl HyperShellWorkspace {
         let Some(host) = self.ssh_hosts.iter().find(|h| h.id == host_id).cloned() else {
             return;
         };
-        match sftp_remove(&host, &remote_path, is_dir) {
-            Ok(()) => {
-                if let Some(s) = self.sftp_state_mut(tab_id) {
-                    s.status = format!("Deleted {remote_path}");
-                }
-                self.sftp_refresh_remote(tab_id, cx);
-            }
-            Err(err) => {
-                if let Some(s) = self.sftp_state_mut(tab_id) {
-                    s.status = format!("Delete failed: {err:#}");
-                }
-                cx.notify();
-            }
+        if let Some(s) = self.sftp_state_mut(tab_id) {
+            s.status = format!("Deleting {remote_path}...");
         }
+        cx.notify();
+
+        let path_for_msg = remote_path.clone();
+        cx.spawn(async move |this, cx| {
+            let res = cx
+                .background_executor()
+                .spawn(async move { sftp_remove(&host, &remote_path, is_dir) })
+                .await;
+            let _ = this.update(cx, |this, cx| match res {
+                Ok(()) => {
+                    if let Some(s) = this.sftp_state_mut(tab_id) {
+                        s.status = format!("Deleted {path_for_msg}");
+                    }
+                    this.sftp_refresh_remote(tab_id, cx);
+                }
+                Err(err) => {
+                    if let Some(s) = this.sftp_state_mut(tab_id) {
+                        s.status = format!("Delete failed: {err:#}");
+                    }
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
     }
 
     pub(crate) fn monitor_refresh_all(&mut self, cx: &mut Context<Self>) {
-        let mut snaps = Vec::new();
-        for host_id in &self.monitor_state.watched_host_ids {
-            if let Some(host) = self.ssh_hosts.iter().find(|h| &h.id == host_id) {
-                match fetch_host_metrics(host) {
-                    Ok(m) => snaps.push(MonitorHostSnapshot {
-                        host_name: host.name.clone(),
-                        metrics: Some(m),
-                        error: None,
-                    }),
-                    Err(e) => snaps.push(MonitorHostSnapshot {
-                        host_name: host.name.clone(),
-                        metrics: None,
-                        error: Some(format!("{e:#}")),
-                    }),
-                }
-            }
-        }
-        self.monitor_state.status = format!("Refreshed {} host(s)", snaps.len());
-        self.monitor_state.snapshots = snaps;
+        let targets: Vec<SshHostEntry> = self
+            .monitor_state
+            .watched_host_ids
+            .iter()
+            .filter_map(|id| self.ssh_hosts.iter().find(|h| &h.id == id).cloned())
+            .collect();
+        self.monitor_state.status = format!("Refreshing {} host(s)...", targets.len());
         cx.notify();
+
+        cx.spawn(async move |this, cx| {
+            let snaps = cx
+                .background_executor()
+                .spawn(async move {
+                    let mut out = Vec::new();
+                    for host in targets {
+                        match fetch_host_metrics(&host) {
+                            Ok(m) => out.push(MonitorHostSnapshot {
+                                host_name: host.name.clone(),
+                                metrics: Some(m),
+                                error: None,
+                            }),
+                            Err(e) => out.push(MonitorHostSnapshot {
+                                host_name: host.name.clone(),
+                                metrics: None,
+                                error: Some(format!("{e:#}")),
+                            }),
+                        }
+                    }
+                    out
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.monitor_state.status = format!("Refreshed {} host(s)", snaps.len());
+                this.monitor_state.snapshots = snaps;
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     pub(crate) fn ops_refresh(&mut self, cx: &mut Context<Self>) {
@@ -953,34 +1095,68 @@ impl HyperShellWorkspace {
         let Some(host) = self.ssh_hosts.iter().find(|h| h.id == host_id).cloned() else {
             return;
         };
-        match self.ops_state.sub_tab {
-            OpsSubTab::Processes => match fetch_processes(&host) {
-                Ok(list) => {
-                    self.ops_state.status = format!("{} processes", list.len());
-                    self.ops_state.processes = list;
-                }
-                Err(e) => self.ops_state.status = format!("Error: {e:#}"),
-            },
-            OpsSubTab::Ports => match fetch_ports(&host) {
-                Ok(list) => {
-                    self.ops_state.status = format!("{} listening ports", list.len());
-                    self.ops_state.ports = list;
-                }
-                Err(e) => self.ops_state.status = format!("Error: {e:#}"),
-            },
-            OpsSubTab::Docker => match fetch_docker_containers(&host) {
-                Ok(list) => {
-                    self.ops_state.status = format!("{} containers", list.len());
-                    self.ops_state.containers = list;
-                }
-                Err(e) => self.ops_state.status = format!("Docker error: {e:#}"),
-            },
-            OpsSubTab::Tunnels => {
-                self.tunnels = self.storage.list_tunnels().unwrap_or_default();
-                self.ops_state.status = format!("{} saved tunnels", self.tunnels.len());
-            }
+        let sub_tab = self.ops_state.sub_tab;
+        if sub_tab == OpsSubTab::Tunnels {
+            self.tunnels = self.storage.list_tunnels().unwrap_or_default();
+            self.ops_state.status = format!("{} saved tunnels", self.tunnels.len());
+            cx.notify();
+            return;
         }
+        self.ops_state.status = "Loading...".into();
         cx.notify();
+
+        cx.spawn(async move |this, cx| match sub_tab {
+            OpsSubTab::Processes => {
+                let res = cx
+                    .background_executor()
+                    .spawn(async move { fetch_processes(&host) })
+                    .await;
+                let _ = this.update(cx, |this, cx| {
+                    match res {
+                        Ok(list) => {
+                            this.ops_state.status = format!("{} processes", list.len());
+                            this.ops_state.processes = list;
+                        }
+                        Err(e) => this.ops_state.status = format!("Error: {e:#}"),
+                    }
+                    cx.notify();
+                });
+            }
+            OpsSubTab::Ports => {
+                let res = cx
+                    .background_executor()
+                    .spawn(async move { fetch_ports(&host) })
+                    .await;
+                let _ = this.update(cx, |this, cx| {
+                    match res {
+                        Ok(list) => {
+                            this.ops_state.status = format!("{} listening ports", list.len());
+                            this.ops_state.ports = list;
+                        }
+                        Err(e) => this.ops_state.status = format!("Error: {e:#}"),
+                    }
+                    cx.notify();
+                });
+            }
+            OpsSubTab::Docker => {
+                let res = cx
+                    .background_executor()
+                    .spawn(async move { fetch_docker_containers(&host) })
+                    .await;
+                let _ = this.update(cx, |this, cx| {
+                    match res {
+                        Ok(list) => {
+                            this.ops_state.status = format!("{} containers", list.len());
+                            this.ops_state.containers = list;
+                        }
+                        Err(e) => this.ops_state.status = format!("Docker error: {e:#}"),
+                    }
+                    cx.notify();
+                });
+            }
+            OpsSubTab::Tunnels => {}
+        })
+        .detach();
     }
 
     pub(crate) fn ops_inspect_pid(&mut self, pid: u32, cx: &mut Context<Self>) {
@@ -990,11 +1166,22 @@ impl HyperShellWorkspace {
         let Some(host) = self.ssh_hosts.iter().find(|h| h.id == host_id).cloned() else {
             return;
         };
-        match fetch_process_cwd(&host, pid) {
-            Ok(info) => self.ops_state.selected_pid_detail = Some(format!("PID {pid}: {info}")),
-            Err(e) => self.ops_state.selected_pid_detail = Some(format!("PID {pid}: {e:#}")),
-        }
+        self.ops_state.selected_pid_detail = Some(format!("Inspecting PID {pid}..."));
         cx.notify();
+        cx.spawn(async move |this, cx| {
+            let res = cx
+                .background_executor()
+                .spawn(async move { fetch_process_cwd(&host, pid) })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.ops_state.selected_pid_detail = Some(match res {
+                    Ok(info) => format!("PID {pid}: {info}"),
+                    Err(e) => format!("PID {pid}: {e:#}"),
+                });
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     pub(crate) fn ops_kill_pid(&mut self, pid: u32, force: bool, cx: &mut Context<Self>) {
@@ -1004,16 +1191,25 @@ impl HyperShellWorkspace {
         let Some(host) = self.ssh_hosts.iter().find(|h| h.id == host_id).cloned() else {
             return;
         };
-        match kill_remote_process(&host, pid, force) {
-            Ok(msg) => {
-                self.ops_state.status = msg;
-                self.ops_refresh(cx);
-            }
-            Err(e) => {
-                self.ops_state.status = format!("Kill failed: {e:#}");
-                cx.notify();
-            }
-        }
+        self.ops_state.status = format!("Sending signal to PID {pid}...");
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let res = cx
+                .background_executor()
+                .spawn(async move { kill_remote_process(&host, pid, force) })
+                .await;
+            let _ = this.update(cx, |this, cx| match res {
+                Ok(msg) => {
+                    this.ops_state.status = msg;
+                    this.ops_refresh(cx);
+                }
+                Err(e) => {
+                    this.ops_state.status = format!("Kill failed: {e:#}");
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
     }
 
     pub(crate) fn ops_docker_action(
@@ -1028,16 +1224,25 @@ impl HyperShellWorkspace {
         let Some(host) = self.ssh_hosts.iter().find(|h| h.id == host_id).cloned() else {
             return;
         };
-        match docker_action(&host, &container_id, action) {
-            Ok(msg) => {
-                self.ops_state.status = msg;
-                self.ops_refresh(cx);
-            }
-            Err(e) => {
-                self.ops_state.status = format!("Docker {action} failed: {e:#}");
-                cx.notify();
-            }
-        }
+        self.ops_state.status = format!("Running docker {action}...");
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let res = cx
+                .background_executor()
+                .spawn(async move { docker_action(&host, &container_id, action) })
+                .await;
+            let _ = this.update(cx, |this, cx| match res {
+                Ok(msg) => {
+                    this.ops_state.status = msg;
+                    this.ops_refresh(cx);
+                }
+                Err(e) => {
+                    this.ops_state.status = format!("Docker {action} failed: {e:#}");
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
     }
 
     pub(crate) fn toggle_tunnel(&mut self, profile: TunnelProfile, cx: &mut Context<Self>) {
@@ -1363,7 +1568,7 @@ impl Render for HyperShellWorkspace {
                             )
                             .child(icon(ICON_SEARCH, 15.0, theme.text_secondary)),
                     )
-                    .child(
+                    .child(if self.is_plugin_enabled("sftp") {
                         div()
                             .id("act-sftp")
                             .w(px(30.0))
@@ -1385,8 +1590,10 @@ impl Render for HyperShellWorkspace {
                                     );
                                 }),
                             )
-                            .child(icon(ICON_FOLDER, 15.0, theme.text_secondary)),
-                    )
+                            .child(icon(ICON_FOLDER, 15.0, theme.text_secondary))
+                    } else {
+                        div().id("act-sftp-hidden")
+                    })
                     .child(
                         div()
                             .id("act-ops")
@@ -1411,7 +1618,7 @@ impl Render for HyperShellWorkspace {
                             )
                             .child(icon(ICON_BOX, 15.0, theme.text_secondary)),
                     )
-                    .child(
+                    .child(if self.is_plugin_enabled("host-monitor") {
                         div()
                             .id("act-monitor")
                             .w(px(30.0))
@@ -1433,8 +1640,10 @@ impl Render for HyperShellWorkspace {
                                     );
                                 }),
                             )
-                            .child(icon(ICON_ACTIVITY, 15.0, theme.text_secondary)),
-                    ),
+                            .child(icon(ICON_ACTIVITY, 15.0, theme.text_secondary))
+                    } else {
+                        div().id("act-monitor-hidden")
+                    }),
             )
             .child(
                 div()

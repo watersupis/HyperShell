@@ -4,7 +4,8 @@ use crate::icons::{
 };
 use crate::workspace::{HyperShellWorkspace, LogFilter, OpsSubTab, SftpState, list_local_dir};
 use gpui::{
-    Context, Div, FontWeight, InteractiveElement, MouseButton, ParentElement, Styled, div, px, rgb,
+    Context, Div, FontWeight, InteractiveElement, MouseButton, ParentElement,
+    StatefulInteractiveElement, Styled, div, px, rgb,
 };
 use hypershell_core::{AppTheme, Locale, t};
 
@@ -59,8 +60,15 @@ impl HyperShellWorkspace {
             .and_then(|id| self.ssh_hosts.iter().find(|h| h.id == id))
             .cloned();
 
-        // Left pane: Local files
-        let mut local_rows = div().flex_1().flex().flex_col().gap(px(2.0)).overflow_hidden();
+        // Left pane: Local files (scrollable!)
+        let mut local_rows = div()
+            .id(("sftp-local-scroll", tab_id))
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .gap(px(2.0))
+            .overflow_y_scroll();
         if let Some(parent) = sftp_state.local_dir.parent().map(|p| p.to_path_buf()) {
             local_rows = local_rows.child(
                 div()
@@ -87,7 +95,7 @@ impl HyperShellWorkspace {
                     .child(div().text_xs().text_color(rgb(theme.text_secondary)).child("..")),
             );
         }
-        for (idx, entry) in sftp_state.local_entries.iter().take(40).enumerate() {
+        for (idx, entry) in sftp_state.local_entries.iter().enumerate() {
             let path = entry.path.clone();
             let is_dir = entry.is_dir;
             let upload_path = entry.path.clone();
@@ -174,8 +182,15 @@ impl HyperShellWorkspace {
             );
         }
 
-        // Right pane: Remote SFTP files
-        let mut remote_rows = div().flex_1().flex().flex_col().gap(px(2.0)).overflow_hidden();
+        // Right pane: Remote SFTP files (scrollable!)
+        let mut remote_rows = div()
+            .id(("sftp-remote-scroll", tab_id))
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .gap(px(2.0))
+            .overflow_y_scroll();
         if sftp_state.remote_dir != "/" {
             let parent = sftp_state
                 .remote_dir
@@ -207,7 +222,7 @@ impl HyperShellWorkspace {
                     .child(div().text_xs().text_color(rgb(theme.text_secondary)).child("..")),
             );
         }
-        for (idx, entry) in sftp_state.remote_entries.iter().take(40).enumerate() {
+        for (idx, entry) in sftp_state.remote_entries.iter().enumerate() {
             let rpath = entry.path.clone();
             let dl_path = entry.path.clone();
             let del_path = entry.path.clone();
@@ -391,6 +406,7 @@ impl HyperShellWorkspace {
                     .child(
                         div()
                             .flex_1()
+                            .min_w_0()
                             .h_full()
                             .p(px(10.0))
                             .rounded(px(8.0))
@@ -416,6 +432,7 @@ impl HyperShellWorkspace {
                     .child(
                         div()
                             .flex_1()
+                            .min_w_0()
                             .h_full()
                             .p(px(10.0))
                             .rounded(px(8.0))
