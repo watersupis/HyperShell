@@ -16,7 +16,9 @@ use hypershell_core::{
     TunnelProfile, all_themes, t, theme_by_id,
 };
 use hypershell_mcp::{McpServerHandle, spawn_mcp_server_background};
-use hypershell_plugins::{PluginDescriptor, list_all_plugins, run_external_plugin};
+use hypershell_plugins::{
+    PluginDescriptor, list_all_plugins, run_external_plugin, scaffold_external_plugin,
+};
 use hypershell_ssh::{
     DockerContainer, HostMetrics, RemoteFileEntry, RemotePort, RemoteProcess, TunnelHandle,
     docker_action, fetch_docker_containers, fetch_host_metrics, fetch_ports, fetch_process_cwd,
@@ -47,6 +49,7 @@ pub enum SessionKind {
     Sftp,
     Monitor,
     Ops,
+    Plugins,
     Logs,
 }
 
@@ -118,6 +121,7 @@ pub(crate) enum TabBody {
     Sftp(SftpState),
     Monitor,
     Ops,
+    Plugins,
     Logs,
 }
 
@@ -139,7 +143,6 @@ pub(crate) enum SettingsSection {
     SshKeys,
     HostImport,
     Sftp,
-    Plugins,
     Mcp,
     Backup,
     Updates,
@@ -223,6 +226,8 @@ pub struct HyperShellWorkspace {
     pub(crate) local_shells: Vec<LocalShellProfile>,
     pub(crate) ssh_hosts: Vec<SshHostEntry>,
     pub(crate) plugins: Vec<PluginDescriptor>,
+    pub(crate) plugins_builtin_expanded: bool,
+    pub(crate) plugins_external_expanded: bool,
     pub(crate) tunnels: Vec<TunnelProfile>,
     pub(crate) active_tunnels: HashMap<String, TunnelHandle>,
     pub(crate) logs: Vec<SystemLogEntry>,
@@ -283,6 +288,8 @@ impl HyperShellWorkspace {
             local_shells,
             ssh_hosts,
             plugins,
+            plugins_builtin_expanded: true,
+            plugins_external_expanded: true,
             tunnels,
             active_tunnels: HashMap::new(),
             logs,
@@ -612,7 +619,28 @@ impl HyperShellWorkspace {
 
     pub(crate) fn reload_plugins(&mut self, cx: &mut Context<Self>) {
         self.plugins = list_all_plugins();
-        self.status_message = format!("Loaded {} plugin(s)", self.plugins.len()).into();
+        self.status_message = format!("已加载 {} 个插件", self.plugins.len()).into();
+        cx.notify();
+    }
+
+    pub(crate) fn create_plugin_template(&mut self, cx: &mut Context<Self>) {
+        let count = self.plugins.iter().filter(|p| !p.builtin).count() + 1;
+        let slug = format!("custom-plugin-{count}");
+        match scaffold_external_plugin(&slug) {
+            Ok(dir) => {
+                self.plugins = list_all_plugins();
+                self.status_message = format!("已新建外置插件模板: {}", dir.display()).into();
+                let _ = self.storage.append_log(
+                    "INFO",
+                    "plugin",
+                    &format!("Scaffolded external plugin org.hypershell.{slug}"),
+                    Some(&dir.display().to_string()),
+                );
+            }
+            Err(e) => {
+                self.status_message = format!("新建插件失败: {e:#}").into();
+            }
+        }
         cx.notify();
     }
 
@@ -668,6 +696,7 @@ impl HyperShellWorkspace {
         let body = match kind {
             SessionKind::Monitor => TabBody::Monitor,
             SessionKind::Ops => TabBody::Ops,
+            SessionKind::Plugins => TabBody::Plugins,
             SessionKind::Logs => TabBody::Logs,
             _ => return,
         };
@@ -1655,6 +1684,7 @@ impl Render for HyperShellWorkspace {
             Some(SessionKind::Sftp) => "SFTP",
             Some(SessionKind::Monitor) => "MONITOR",
             Some(SessionKind::Ops) => "OPS",
+            Some(SessionKind::Plugins) => "PLUGINS",
             Some(SessionKind::Logs) => "LOGS",
             None => "IDLE",
         };
@@ -1932,7 +1962,7 @@ impl Render for HyperShellWorkspace {
                     })
                     .child(
                         div()
-                            .id("act-ops")
+                            .id("act-plugins")
                             .w(px(30.0))
                             .h(px(30.0))
                             .rounded(px(6.0))
@@ -1945,8 +1975,8 @@ impl Render for HyperShellWorkspace {
                                 MouseButton::Left,
                                 cx.listener(|this, _ev, _window, cx| {
                                     this.open_singleton_tab(
-                                        SessionKind::Ops,
-                                        "Ops Center",
+                                        SessionKind::Plugins,
+                                        "Plugins",
                                         ICON_BOX,
                                         cx,
                                     );
@@ -1954,7 +1984,7 @@ impl Render for HyperShellWorkspace {
                             )
                             .child(icon(ICON_BOX, 15.0, theme.text_secondary)),
                     )
-                    .child(if self.is_plugin_enabled("host-monitor") {
+                    .child(if self.is_plugin_enabled("org.hypershell.host-monitor") {
                         div()
                             .id("act-monitor")
                             .w(px(30.0))
@@ -3137,6 +3167,7 @@ impl Render for HyperShellWorkspace {
                 }
                 TabBody::Monitor => self.render_monitor_panel(theme, locale, cx),
                 TabBody::Ops => self.render_ops_panel(theme, locale, cx),
+                TabBody::Plugins => self.render_plugins_panel(theme, locale, cx),
                 TabBody::Logs => self.render_logs_panel(theme, locale, cx),
             },
             None => {

@@ -1,7 +1,8 @@
 use crate::context_menu::{ContextAction, ContextMenuItem};
 use crate::icons::{
-    ICON_ACTIVITY, ICON_BOX, ICON_CLOSE, ICON_CPU, ICON_DOWNLOAD, ICON_FILE, ICON_FOLDER,
-    ICON_LOGS, ICON_NETWORK, ICON_SERVER, ICON_TRASH, ICON_UPLOAD, icon,
+    ICON_ACTIVITY, ICON_BOX, ICON_CHEVRON_DOWN, ICON_CHEVRON_RIGHT, ICON_CLOSE, ICON_CPU,
+    ICON_DOWNLOAD, ICON_FILE, ICON_FOLDER, ICON_LOGS, ICON_NETWORK, ICON_SERVER, ICON_TRASH,
+    ICON_UPLOAD, icon,
 };
 use crate::workspace::{HyperShellWorkspace, LogFilter, OpsSubTab, SftpState, list_local_dir};
 use gpui::{
@@ -9,6 +10,7 @@ use gpui::{
     StatefulInteractiveElement, Styled, div, px, rgb,
 };
 use hypershell_core::{AppTheme, Locale, t};
+use hypershell_plugins::external_plugins_dir;
 
 fn format_size(bytes: u64) -> String {
     if bytes < 1024 {
@@ -1804,6 +1806,283 @@ impl HyperShellWorkspace {
                     ),
             )
             .child(rows)
+    }
+
+    pub(crate) fn render_plugins_panel(
+        &self,
+        theme: &AppTheme,
+        locale: Locale,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let builtin_list: Vec<_> = self.plugins.iter().filter(|p| p.builtin).collect();
+        let external_list: Vec<_> = self.plugins.iter().filter(|p| !p.builtin).collect();
+
+        let render_row = |prefix: &'static str,
+                          idx: usize,
+                          plugin: &hypershell_plugins::PluginDescriptor,
+                          enabled: bool,
+                          cx: &mut Context<Self>| {
+            let pid = plugin.id.clone();
+            let run_plugin = plugin.clone();
+            let has_cmd = plugin.command.is_some();
+            div()
+                .id((prefix, idx))
+                .px(px(14.0))
+                .py(px(10.0))
+                .rounded(px(8.0))
+                .bg(rgb(theme.bg_surface))
+                .border_1()
+                .border_color(rgb(theme.border))
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap(px(12.0))
+                .child(
+                    div()
+                        .min_w_0()
+                        .flex_1()
+                        .flex()
+                        .flex_col()
+                        .gap(px(3.0))
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(8.0))
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(rgb(theme.text_primary))
+                                        .child(plugin.name.clone()),
+                                )
+                                .child(
+                                    div()
+                                        .px(px(6.0))
+                                        .py(px(1.0))
+                                        .rounded(px(4.0))
+                                        .bg(rgb(theme.bg_canvas))
+                                        .border_1()
+                                        .border_color(rgb(theme.border))
+                                        .text_size(px(10.0))
+                                        .text_color(rgb(theme.text_muted))
+                                        .child(plugin.id.clone()),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(px(10.0))
+                                        .text_color(rgb(theme.accent))
+                                        .child(format!("v{}", plugin.version)),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(11.0))
+                                .text_color(rgb(theme.text_muted))
+                                .child(plugin.description.clone()),
+                        ),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(8.0))
+                        .when(has_cmd && enabled, |d| {
+                            d.child(
+                                pill_button((prefix, idx + 1000), "运行", theme, false)
+                                    .on_mouse_down(
+                                        MouseButton::Left,
+                                        cx.listener(move |this, _ev, _window, cx| {
+                                            this.run_plugin_async(run_plugin.clone(), cx);
+                                        }),
+                                    ),
+                            )
+                        })
+                        .child(
+                            div()
+                                .id((prefix, idx + 2000))
+                                .w(px(36.0))
+                                .h(px(20.0))
+                                .p(px(2.0))
+                                .rounded_full()
+                                .flex()
+                                .items_center()
+                                .cursor_pointer()
+                                .bg(rgb(if enabled { theme.accent } else { theme.border }))
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(move |this, _ev, _window, cx| {
+                                        this.toggle_plugin(&pid, cx);
+                                    }),
+                                )
+                                .child(
+                                    div()
+                                        .w(px(16.0))
+                                        .h(px(16.0))
+                                        .rounded_full()
+                                        .bg(rgb(0xffffff))
+                                        .ml(px(if enabled { 16.0 } else { 0.0 })),
+                                ),
+                        ),
+                )
+        };
+
+        let mut scroll_body = div()
+            .id("plugins-panel-scroll")
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .gap(px(14.0))
+            .overflow_y_scroll();
+
+        // Section 1: 内置插件 (Collapsible, default expanded)
+        let mut builtin_sec = div().flex().flex_col().gap(px(6.0)).child(
+            div()
+                .id("toggle-builtin-plugins")
+                .px(px(4.0))
+                .py(px(4.0))
+                .flex()
+                .items_center()
+                .gap(px(6.0))
+                .cursor_pointer()
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _ev, _window, cx| {
+                        this.plugins_builtin_expanded = !this.plugins_builtin_expanded;
+                        cx.notify();
+                    }),
+                )
+                .child(icon(
+                    if self.plugins_builtin_expanded {
+                        ICON_CHEVRON_DOWN
+                    } else {
+                        ICON_CHEVRON_RIGHT
+                    },
+                    13.0,
+                    theme.text_muted,
+                ))
+                .child(
+                    div()
+                        .text_xs()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(rgb(theme.text_secondary))
+                        .child(format!("内置插件（{}）", builtin_list.len())),
+                ),
+        );
+        if self.plugins_builtin_expanded {
+            for (idx, p) in builtin_list.iter().enumerate() {
+                let en = self.is_plugin_enabled(&p.id);
+                builtin_sec = builtin_sec.child(render_row("bi-plg", idx, p, en, cx));
+            }
+        }
+        scroll_body = scroll_body.child(builtin_sec);
+
+        // Section 2: 外置插件 (Collapsible, default expanded)
+        let mut external_sec = div().flex().flex_col().gap(px(6.0)).child(
+            div()
+                .id("toggle-external-plugins")
+                .px(px(4.0))
+                .py(px(4.0))
+                .flex()
+                .items_center()
+                .gap(px(6.0))
+                .cursor_pointer()
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _ev, _window, cx| {
+                        this.plugins_external_expanded = !this.plugins_external_expanded;
+                        cx.notify();
+                    }),
+                )
+                .child(icon(
+                    if self.plugins_external_expanded {
+                        ICON_CHEVRON_DOWN
+                    } else {
+                        ICON_CHEVRON_RIGHT
+                    },
+                    13.0,
+                    theme.text_muted,
+                ))
+                .child(
+                    div()
+                        .text_xs()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(rgb(theme.text_secondary))
+                        .child(format!("外置插件（{}）", external_list.len())),
+                ),
+        );
+        if self.plugins_external_expanded {
+            for (idx, p) in external_list.iter().enumerate() {
+                let en = self.is_plugin_enabled(&p.id);
+                external_sec = external_sec.child(render_row("ex-plg", idx, p, en, cx));
+            }
+        }
+        scroll_body = scroll_body.child(external_sec);
+
+        div()
+            .flex_1()
+            .min_h_0()
+            .w_full()
+            .flex()
+            .flex_col()
+            .p(px(16.0))
+            .gap(px(12.0))
+            .bg(rgb(theme.bg_canvas))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(8.0))
+                            .child(icon(ICON_BOX, 16.0, theme.accent))
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(rgb(theme.text_primary))
+                                    .child("插件管理"),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(8.0))
+                            .child(
+                                pill_button("plg-create-tpl", "+ 新建外置插件模板", theme, true)
+                                    .on_mouse_down(
+                                        MouseButton::Left,
+                                        cx.listener(|this, _ev, _window, cx| {
+                                            this.create_plugin_template(cx);
+                                        }),
+                                    ),
+                            )
+                            .child(
+                                pill_button("plg-reload-all", t(locale, "Refresh"), theme, false)
+                                    .on_mouse_down(
+                                        MouseButton::Left,
+                                        cx.listener(|this, _ev, _window, cx| {
+                                            this.reload_plugins(cx);
+                                        }),
+                                    ),
+                            ),
+                    ),
+            )
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(rgb(theme.text_muted))
+                    .child(format!(
+                        "外置插件目录（org.* 命名规范）：{}",
+                        external_plugins_dir().display()
+                    )),
+            )
+            .child(scroll_body)
     }
 }
 
