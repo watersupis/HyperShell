@@ -1885,13 +1885,7 @@ impl Render for HyperShellWorkspace {
                                 theme.text_primary,
                             ))
                             .hover(move |s| s.bg(rgb(theme.bg_hover)))
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(|_this, _ev, window, cx| {
-                                    cx.stop_propagation();
-                                    window.minimize_window();
-                                }),
-                            )
+                            .window_control_area(WindowControlArea::Min)
                             .child(icon(ICON_MINIMIZE, 13.0, theme.text_secondary)),
                     )
                     .child(
@@ -1910,13 +1904,7 @@ impl Render for HyperShellWorkspace {
                                 theme.text_primary,
                             ))
                             .hover(move |s| s.bg(rgb(theme.bg_hover)))
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(|_this, _ev, window, cx| {
-                                    cx.stop_propagation();
-                                    window.zoom_window();
-                                }),
-                            )
+                            .window_control_area(WindowControlArea::Max)
                             .child(icon(ICON_MAXIMIZE, 12.0, theme.text_secondary)),
                     )
                     .child(
@@ -1935,15 +1923,7 @@ impl Render for HyperShellWorkspace {
                                 theme.text_primary,
                             ))
                             .hover(|s| s.bg(rgb(0xe81123)))
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(|_this, _ev, window, cx| {
-                                    cx.stop_propagation();
-                                    window.defer(cx, |window, _cx| {
-                                        window.remove_window();
-                                    });
-                                }),
-                            )
+                            .window_control_area(WindowControlArea::Close)
                             .child(icon(ICON_CLOSE, 13.0, theme.text_secondary)),
                     ),
             );
