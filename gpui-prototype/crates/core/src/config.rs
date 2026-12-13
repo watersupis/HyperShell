@@ -6,11 +6,17 @@ use std::path::PathBuf;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SshHostEntry {
+    #[serde(default = "default_host_id")]
+    pub id: String,
     pub name: String,
     pub hostname: String,
     #[serde(default = "default_port")]
     pub port: u16,
     pub username: String,
+    #[serde(default = "default_group")]
+    pub group_name: String,
+    #[serde(default = "default_color")]
+    pub color: String,
     #[serde(default)]
     pub password: Option<String>,
     #[serde(default)]
@@ -19,8 +25,109 @@ pub struct SshHostEntry {
     pub passphrase: Option<String>,
 }
 
+fn default_host_id() -> String {
+    format!(
+        "host-{}",
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0)
+    )
+}
+
 fn default_port() -> u16 {
     22
+}
+
+fn default_group() -> String {
+    "UNGROUPED".to_string()
+}
+
+fn default_color() -> String {
+    "#059669".to_string()
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TunnelProfile {
+    pub id: String,
+    pub host_id: String,
+    pub name: String,
+    pub local_host: String,
+    pub local_port: u16,
+    pub remote_host: String,
+    pub remote_port: u16,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SystemLogEntry {
+    pub id: i64,
+    pub timestamp: String,
+    pub level: String,
+    pub source: String,
+    pub message: String,
+    pub detail: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct McpSettings {
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+    #[serde(default = "default_mcp_host")]
+    pub host: String,
+    #[serde(default = "default_mcp_port")]
+    pub port: u16,
+    #[serde(default = "default_mcp_token")]
+    pub token: String,
+    #[serde(default = "default_true")]
+    pub allow_local_exec: bool,
+    #[serde(default = "default_true")]
+    pub allow_remote_exec: bool,
+    #[serde(default = "default_true")]
+    pub allow_file_read: bool,
+    #[serde(default = "default_true")]
+    pub allow_file_write: bool,
+    #[serde(default = "default_timeout_secs")]
+    pub timeout_secs: u64,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+fn default_mcp_host() -> String {
+    "127.0.0.1".to_string()
+}
+
+fn default_mcp_port() -> u16 {
+    17891
+}
+
+fn default_mcp_token() -> String {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    format!("hs_gpui_{nanos:032x}")
+}
+
+fn default_timeout_secs() -> u64 {
+    60
+}
+
+impl Default for McpSettings {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            host: default_mcp_host(),
+            port: default_mcp_port(),
+            token: default_mcp_token(),
+            allow_local_exec: true,
+            allow_remote_exec: true,
+            allow_file_read: true,
+            allow_file_write: true,
+            timeout_secs: default_timeout_secs(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -31,6 +138,8 @@ pub struct AppSettings {
     pub locale: Locale,
     pub font_size: f32,
     pub font_family: Option<String>,
+    #[serde(default)]
+    pub mcp: McpSettings,
 }
 
 impl Default for AppSettings {
@@ -42,6 +151,7 @@ impl Default for AppSettings {
             locale: Locale::ZhCn,
             font_size: 14.0,
             font_family: None,
+            mcp: McpSettings::default(),
         }
     }
 }
@@ -49,6 +159,10 @@ impl Default for AppSettings {
 pub fn config_dir() -> PathBuf {
     let base = dirs::home_dir().unwrap_or_else(|| PathBuf::from("."));
     base.join(".hypershell-gpui")
+}
+
+pub fn db_path() -> PathBuf {
+    config_dir().join("hypershell.db")
 }
 
 pub fn hosts_config_path() -> PathBuf {
@@ -80,24 +194,8 @@ pub fn save_settings(settings: &AppSettings) {
 pub fn load_ssh_hosts() -> Vec<SshHostEntry> {
     let path = hosts_config_path();
     if !path.exists() {
-        if let Some(parent) = path.parent() {
-            let _ = fs::create_dir_all(parent);
-        }
-        let sample = vec![SshHostEntry {
-            name: "example-server (edit hosts.json)".to_string(),
-            hostname: "127.0.0.1".to_string(),
-            port: 22,
-            username: "root".to_string(),
-            password: None,
-            identity_file: Some("~/.ssh/id_ed25519".to_string()),
-            passphrase: None,
-        }];
-        if let Ok(json) = serde_json::to_string_pretty(&sample) {
-            let _ = fs::write(&path, json);
-        }
-        return sample;
+        return Vec::new();
     }
-
     match fs::read_to_string(&path) {
         Ok(raw) => serde_json::from_str::<Vec<SshHostEntry>>(&raw).unwrap_or_default(),
         Err(_) => Vec::new(),

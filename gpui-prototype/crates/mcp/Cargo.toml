@@ -1,0 +1,16 @@
+[package]
+name = "hypershell-mcp"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+axum.workspace = true
+chrono.workspace = true
+hypershell-core = { path = "../core" }
+hypershell-ssh = { path = "../ssh" }
+hypershell-storage = { path = "../storage" }
+hypershell-terminal = { path = "../terminal" }
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true

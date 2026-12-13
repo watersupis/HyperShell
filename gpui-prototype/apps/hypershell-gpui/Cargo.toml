@@ -4,5 +4,11 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+anyhow.workspace = true
+clap.workspace = true
 gpui.workspace = true
+hypershell-core = { path = "../../crates/core" }
+hypershell-mcp = { path = "../../crates/mcp" }
+hypershell-ssh = { path = "../../crates/ssh" }
+hypershell-storage = { path = "../../crates/storage" }
 hypershell-ui = { path = "../../crates/ui" }

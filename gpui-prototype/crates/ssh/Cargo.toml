@@ -8,4 +8,6 @@ anyhow.workspace = true
 dirs.workspace = true
 hypershell-core = { path = "../core" }
 russh.workspace = true
+russh-sftp.workspace = true
+serde.workspace = true
 tokio.workspace = true

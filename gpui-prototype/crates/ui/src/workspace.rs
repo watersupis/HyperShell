@@ -1,36 +1,148 @@
 use crate::icons::{
-    ICON_ACTIVITY, ICON_CHEVRON_DOWN, ICON_CHEVRON_RIGHT, ICON_CLOSE, ICON_CMD, ICON_GLOBE,
-    ICON_LOGS, ICON_MAXIMIZE, ICON_MINIMIZE, ICON_MOON, ICON_PALETTE, ICON_PLUS, ICON_POWERSHELL,
-    ICON_REFRESH, ICON_SEARCH, ICON_SERVER, ICON_SETTINGS, ICON_SIDEBAR, ICON_SPLIT, ICON_SUN,
-    ICON_TERMINAL, ICON_WSL, icon,
+    ICON_ACTIVITY, ICON_BOX, ICON_CHEVRON_DOWN, ICON_CHEVRON_RIGHT, ICON_CLOSE, ICON_CMD,
+    ICON_EDIT, ICON_FOLDER, ICON_GLOBE, ICON_LOGS, ICON_MAXIMIZE, ICON_MINIMIZE, ICON_MOON,
+    ICON_PALETTE, ICON_PLUS, ICON_POWERSHELL, ICON_REFRESH, ICON_SEARCH, ICON_SERVER,
+    ICON_SETTINGS, ICON_SIDEBAR, ICON_SPLIT, ICON_SUN, ICON_TERMINAL, ICON_WSL, icon,
 };
+use crate::text_input::TextInput;
 use gpui::{
     AppContext, Context, Entity, FontWeight, InteractiveElement, IntoElement, MouseButton,
     ParentElement, Render, SharedString, Styled, Window, WindowControlArea, div, px, rgb,
 };
 use hypershell_core::{
-    AppSettings, Locale, SshHostEntry, ThemeVariant, all_themes, load_settings, load_ssh_hosts,
-    save_settings, t, theme_by_id,
+    AppSettings, Locale, SshHostEntry, SystemLogEntry, ThemeVariant, TunnelProfile, all_themes, t,
+    theme_by_id,
 };
-use hypershell_ssh::spawn_ssh_session;
+use hypershell_mcp::{McpServerHandle, spawn_mcp_server_background};
+use hypershell_ssh::{
+    DockerContainer, HostMetrics, RemoteFileEntry, RemotePort, RemoteProcess, TunnelHandle,
+    docker_action, fetch_docker_containers, fetch_host_metrics, fetch_ports, fetch_process_cwd,
+    fetch_processes, kill_remote_process, sftp_download_file, sftp_list_dir, sftp_remove,
+    sftp_upload_file, spawn_ssh_session, start_local_tunnel,
+};
+use hypershell_storage::Storage;
 use hypershell_terminal::{
     LocalShellProfile, NativeTerminalView, TerminalOptions, detect_local_shells, spawn_local_pty,
 };
 use portable_pty::{Child, PtySize};
+use std::collections::HashMap;
+use std::fs;
+use std::path::PathBuf;
+use uuid::Uuid;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SessionKind {
     Local,
     Ssh,
+    Sftp,
+    Monitor,
+    Ops,
+    Logs,
 }
 
-struct TerminalTab {
-    id: usize,
-    title: SharedString,
-    kind: SessionKind,
-    icon_path: &'static str,
-    view: Entity<NativeTerminalView>,
-    child: Option<Box<dyn Child + Send + Sync>>,
+#[derive(Debug, Clone)]
+pub(crate) struct LocalFileEntry {
+    pub name: String,
+    pub path: PathBuf,
+    pub is_dir: bool,
+    pub size: u64,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct SftpState {
+    pub host_id: Option<String>,
+    pub local_dir: PathBuf,
+    pub local_entries: Vec<LocalFileEntry>,
+    pub remote_dir: String,
+    pub remote_entries: Vec<RemoteFileEntry>,
+    pub status: String,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct MonitorHostSnapshot {
+    pub host_name: String,
+    pub metrics: Option<HostMetrics>,
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct MonitorState {
+    pub watched_host_ids: Vec<String>,
+    pub snapshots: Vec<MonitorHostSnapshot>,
+    pub status: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum OpsSubTab {
+    Processes,
+    Ports,
+    Docker,
+    Tunnels,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct OpsState {
+    pub host_id: Option<String>,
+    pub sub_tab: OpsSubTab,
+    pub processes: Vec<RemoteProcess>,
+    pub selected_pid_detail: Option<String>,
+    pub ports: Vec<RemotePort>,
+    pub containers: Vec<DockerContainer>,
+    pub status: String,
+}
+
+pub(crate) enum TabBody {
+    Terminal {
+        view: Entity<NativeTerminalView>,
+        child: Option<Box<dyn Child + Send + Sync>>,
+    },
+    Sftp,
+    Monitor,
+    Ops,
+    Logs,
+}
+
+pub(crate) struct WorkspaceTab {
+    pub id: usize,
+    pub title: SharedString,
+    pub kind: SessionKind,
+    pub icon_path: &'static str,
+    pub body: TabBody,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SettingsSection {
+    Appearance,
+    Terminal,
+    Mcp,
+    About,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum LogFilter {
+    All,
+    Mcp,
+    Ssh,
+    Error,
+}
+
+pub(crate) struct HostFormState {
+    pub editing_id: Option<String>,
+    pub name: Entity<TextInput>,
+    pub hostname: Entity<TextInput>,
+    pub port: Entity<TextInput>,
+    pub username: Entity<TextInput>,
+    pub group: Entity<TextInput>,
+    pub password: Entity<TextInput>,
+    pub identity_file: Entity<TextInput>,
+    pub color: String,
+}
+
+pub(crate) enum ActiveModal {
+    None,
+    HostForm(HostFormState),
+    Settings(SettingsSection),
+    QuickSearch(Entity<TextInput>),
 }
 
 fn shell_icon(id: &str) -> &'static str {
@@ -44,38 +156,121 @@ fn shell_icon(id: &str) -> &'static str {
     }
 }
 
+pub(crate) fn parse_hex_color(hex: &str, fallback: u32) -> u32 {
+    let clean = hex.trim().trim_start_matches('#');
+    u32::from_str_radix(clean, 16).unwrap_or(fallback)
+}
+
+pub(crate) fn list_local_dir(dir: &PathBuf) -> Vec<LocalFileEntry> {
+    let mut entries = Vec::new();
+    if let Ok(rd) = fs::read_dir(dir) {
+        for item in rd.flatten() {
+            let path = item.path();
+            let name = item.file_name().to_string_lossy().into_owned();
+            let meta = item.metadata().ok();
+            let is_dir = meta.as_ref().map(|m| m.is_dir()).unwrap_or(false);
+            let size = meta.as_ref().map(|m| m.len()).unwrap_or(0);
+            entries.push(LocalFileEntry {
+                name,
+                path,
+                is_dir,
+                size,
+            });
+        }
+    }
+    entries.sort_by(|a, b| b.is_dir.cmp(&a.is_dir).then_with(|| a.name.cmp(&b.name)));
+    entries
+}
+
 pub struct HyperShellWorkspace {
-    settings: AppSettings,
-    sidebar_open: bool,
-    local_expanded: bool,
-    ssh_expanded: bool,
-    local_shells: Vec<LocalShellProfile>,
-    ssh_hosts: Vec<SshHostEntry>,
-    tabs: Vec<TerminalTab>,
-    active_tab_id: Option<usize>,
-    split_tab_id: Option<usize>,
-    next_tab_id: usize,
-    status_message: SharedString,
+    pub(crate) storage: Storage,
+    pub(crate) settings: AppSettings,
+    pub(crate) mcp_handle: Option<McpServerHandle>,
+    pub(crate) sidebar_open: bool,
+    pub(crate) local_expanded: bool,
+    pub(crate) ssh_expanded: bool,
+    pub(crate) local_shells: Vec<LocalShellProfile>,
+    pub(crate) ssh_hosts: Vec<SshHostEntry>,
+    pub(crate) tunnels: Vec<TunnelProfile>,
+    pub(crate) active_tunnels: HashMap<String, TunnelHandle>,
+    pub(crate) logs: Vec<SystemLogEntry>,
+    pub(crate) log_filter: LogFilter,
+    pub(crate) tabs: Vec<WorkspaceTab>,
+    pub(crate) active_tab_id: Option<usize>,
+    pub(crate) split_tab_id: Option<usize>,
+    pub(crate) next_tab_id: usize,
+    pub(crate) status_message: SharedString,
+    pub(crate) sftp_state: SftpState,
+    pub(crate) monitor_state: MonitorState,
+    pub(crate) ops_state: OpsState,
+    pub(crate) modal: ActiveModal,
 }
 
 impl HyperShellWorkspace {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let settings = load_settings();
+        let storage = Storage::open_default().expect("Failed to open SQLite database");
+        let settings = storage.load_settings();
         let local_shells = detect_local_shells();
-        let ssh_hosts = load_ssh_hosts();
+        let ssh_hosts = storage.list_hosts().unwrap_or_default();
+        let tunnels = storage.list_tunnels().unwrap_or_default();
+        let _ = storage.append_log("INFO", "app", "HyperShell GPUI started", None);
+
+        let mcp_handle = if settings.mcp.enabled {
+            Some(spawn_mcp_server_background(
+                storage.clone(),
+                settings.mcp.clone(),
+            ))
+        } else {
+            None
+        };
+
+        let logs = storage.list_logs(200).unwrap_or_default();
+        let home_dir = dirs::home_dir().unwrap_or_else(|| PathBuf::from("."));
+        let local_entries = list_local_dir(&home_dir);
+        let first_host_id = ssh_hosts.first().map(|h| h.id.clone());
         let ready = t(settings.locale, "Ready");
+
         let mut workspace = Self {
+            storage,
             settings,
+            mcp_handle,
             sidebar_open: true,
             local_expanded: true,
             ssh_expanded: true,
             local_shells,
             ssh_hosts,
+            tunnels,
+            active_tunnels: HashMap::new(),
+            logs,
+            log_filter: LogFilter::All,
             tabs: Vec::new(),
             active_tab_id: None,
             split_tab_id: None,
             next_tab_id: 1,
             status_message: ready.into(),
+            sftp_state: SftpState {
+                host_id: first_host_id.clone(),
+                local_dir: home_dir,
+                local_entries,
+                remote_dir: "/".to_string(),
+                remote_entries: Vec::new(),
+                status: "Select a host and click Refresh".into(),
+            },
+            monitor_state: MonitorState {
+                watched_host_ids: Vec::new(),
+                snapshots: Vec::new(),
+                status: "Add a host to monitor live CPU / Memory / Disk metrics".into(),
+            },
+            ops_state: OpsState {
+                host_id: first_host_id,
+                sub_tab: OpsSubTab::Processes,
+                processes: Vec::new(),
+                selected_pid_detail: None,
+                ports: Vec::new(),
+                containers: Vec::new(),
+                status: "Select a host and click Refresh".into(),
+            },
+            modal: ActiveModal::None,
         };
 
         if let Some(default_shell) = workspace.local_shells.first().cloned() {
@@ -85,7 +280,7 @@ impl HyperShellWorkspace {
         workspace
     }
 
-    fn current_terminal_options(&self) -> TerminalOptions {
+    pub(crate) fn current_terminal_options(&self) -> TerminalOptions {
         let theme = theme_by_id(self.settings.theme);
         let mut opts = TerminalOptions::with_palette(theme.terminal);
         opts.font_size = self.settings.font_size;
@@ -93,7 +288,11 @@ impl HyperShellWorkspace {
         opts
     }
 
-    fn open_local_tab(
+    pub(crate) fn persist_settings(&self) {
+        let _ = self.storage.save_settings(&self.settings);
+    }
+
+    pub(crate) fn open_local_tab(
         &mut self,
         profile: LocalShellProfile,
         as_split: bool,
@@ -125,30 +324,42 @@ impl HyperShellWorkspace {
                 });
                 view.read(cx).focus_handle().focus(window);
 
-                self.tabs.push(TerminalTab {
+                self.tabs.push(WorkspaceTab {
                     id: tab_id,
                     title: profile.label.clone().into(),
                     kind: SessionKind::Local,
                     icon_path: shell_icon(&profile.id),
-                    view,
-                    child: Some(streams.child),
+                    body: TabBody::Terminal {
+                        view,
+                        child: Some(streams.child),
+                    },
                 });
                 if as_split && self.active_tab_id.is_some() {
                     self.split_tab_id = Some(tab_id);
                 } else {
                     self.active_tab_id = Some(tab_id);
                 }
+                let _ = self
+                    .storage
+                    .record_connection(None, &profile.label, &profile.program, "local");
                 self.status_message = profile.label.into();
                 cx.notify();
             }
             Err(err) => {
-                self.status_message = format!("{}: {}", profile.label, err).into();
+                let msg = format!("{}: {}", profile.label, err);
+                let _ = self.storage.append_log("ERROR", "app", &msg, None);
+                self.status_message = msg.into();
                 cx.notify();
             }
         }
     }
 
-    fn open_ssh_tab(&mut self, host: SshHostEntry, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn open_ssh_tab(
+        &mut self,
+        host: SshHostEntry,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let options = self.current_terminal_options();
         let cols = options.cols as u16;
         let rows = options.rows as u16;
@@ -164,34 +375,87 @@ impl HyperShellWorkspace {
         });
         view.read(cx).focus_handle().focus(window);
 
-        self.tabs.push(TerminalTab {
+        self.tabs.push(WorkspaceTab {
             id: tab_id,
             title: format!("{}@{}", host.username, host.name).into(),
             kind: SessionKind::Ssh,
             icon_path: ICON_SERVER,
-            view,
-            child: None,
+            body: TabBody::Terminal { view, child: None },
         });
         self.active_tab_id = Some(tab_id);
-        self.status_message = format!("{}@{}:{}", host.username, host.hostname, host.port).into();
+        let target = format!("{}@{}:{}", host.username, host.hostname, host.port);
+        let _ = self
+            .storage
+            .record_connection(Some(&host.id), &host.name, &target, "ssh");
+        let _ = self
+            .storage
+            .append_log("INFO", "ssh", &format!("Opened SSH session: {target}"), None);
+        self.status_message = target.into();
         cx.notify();
     }
 
-    fn select_tab(&mut self, tab_id: usize, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn open_singleton_tab(
+        &mut self,
+        kind: SessionKind,
+        title: &'static str,
+        icon_path: &'static str,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(existing) = self.tabs.iter().find(|t| t.kind == kind) {
+            self.active_tab_id = Some(existing.id);
+            if kind == SessionKind::Logs {
+                self.refresh_logs(cx);
+            }
+            cx.notify();
+            return;
+        }
+        let tab_id = self.next_tab_id;
+        self.next_tab_id += 1;
+        let body = match kind {
+            SessionKind::Sftp => TabBody::Sftp,
+            SessionKind::Monitor => TabBody::Monitor,
+            SessionKind::Ops => TabBody::Ops,
+            SessionKind::Logs => TabBody::Logs,
+            _ => return,
+        };
+        self.tabs.push(WorkspaceTab {
+            id: tab_id,
+            title: t(self.settings.locale, title).into(),
+            kind,
+            icon_path,
+            body,
+        });
+        self.active_tab_id = Some(tab_id);
+        if kind == SessionKind::Logs {
+            self.refresh_logs(cx);
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn select_tab(&mut self, tab_id: usize, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(tab) = self.tabs.iter().find(|t| t.id == tab_id) {
             if self.split_tab_id == Some(tab_id) {
                 self.split_tab_id = self.active_tab_id;
             }
             self.active_tab_id = Some(tab_id);
-            tab.view.read(cx).focus_handle().focus(window);
+            if let TabBody::Terminal { ref view, .. } = tab.body {
+                view.read(cx).focus_handle().focus(window);
+            }
+            if tab.kind == SessionKind::Logs {
+                self.logs = self.storage.list_logs(200).unwrap_or_default();
+            }
             cx.notify();
         }
     }
 
-    fn close_tab(&mut self, tab_id: usize, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn close_tab(&mut self, tab_id: usize, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(idx) = self.tabs.iter().position(|t| t.id == tab_id) {
             let mut removed = self.tabs.remove(idx);
-            if let Some(ref mut child) = removed.child {
+            if let TabBody::Terminal {
+                child: Some(ref mut child),
+                ..
+            } = removed.body
+            {
                 let _ = child.kill();
             }
             if self.split_tab_id == Some(tab_id) {
@@ -207,14 +471,16 @@ impl HyperShellWorkspace {
                     self.split_tab_id = None;
                 }
                 if let Some(tab) = next_active {
-                    tab.view.read(cx).focus_handle().focus(window);
+                    if let TabBody::Terminal { ref view, .. } = tab.body {
+                        view.read(cx).focus_handle().focus(window);
+                    }
                 }
             }
             cx.notify();
         }
     }
 
-    fn toggle_split(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn toggle_split(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(split_id) = self.split_tab_id {
             self.close_tab(split_id, window, cx);
             return;
@@ -224,7 +490,7 @@ impl HyperShellWorkspace {
         }
     }
 
-    fn rescan_local_shells(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn rescan_local_shells(&mut self, cx: &mut Context<Self>) {
         self.local_shells = detect_local_shells();
         self.status_message = format!(
             "{} ({})",
@@ -235,62 +501,513 @@ impl HyperShellWorkspace {
         cx.notify();
     }
 
-    fn apply_theme_to_terminals(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn apply_theme_to_terminals(&mut self, cx: &mut Context<Self>) {
         let palette = theme_by_id(self.settings.theme).terminal;
         for tab in &self.tabs {
-            tab.view.update(cx, |view, cx| {
-                view.set_palette(palette, cx);
-            });
+            if let TabBody::Terminal { ref view, .. } = tab.body {
+                view.update(cx, |v, cx| v.set_palette(palette, cx));
+            }
         }
     }
 
-    fn toggle_dark_light(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn toggle_dark_light(&mut self, cx: &mut Context<Self>) {
         let current = theme_by_id(self.settings.theme);
         self.settings.theme = match current.variant {
             ThemeVariant::Dark => self.settings.preferred_light_theme,
             ThemeVariant::Light => self.settings.preferred_dark_theme,
         };
-        save_settings(&self.settings);
+        self.persist_settings();
         self.apply_theme_to_terminals(cx);
         cx.notify();
     }
 
-    fn cycle_theme(&mut self, cx: &mut Context<Self>) {
-        let themes = all_themes();
-        let idx = themes
-            .iter()
-            .position(|t| t.id == self.settings.theme)
-            .unwrap_or(0);
-        let next = &themes[(idx + 1) % themes.len()];
+    pub(crate) fn set_theme(&mut self, id: hypershell_core::ThemeId, cx: &mut Context<Self>) {
+        let next = theme_by_id(id);
         self.settings.theme = next.id;
         match next.variant {
             ThemeVariant::Dark => self.settings.preferred_dark_theme = next.id,
             ThemeVariant::Light => self.settings.preferred_light_theme = next.id,
         }
-        save_settings(&self.settings);
+        self.persist_settings();
         self.apply_theme_to_terminals(cx);
         self.status_message =
             format!("{}: {}", t(self.settings.locale, "Theme"), next.label).into();
         cx.notify();
     }
 
-    fn toggle_locale(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn cycle_theme(&mut self, cx: &mut Context<Self>) {
+        let themes = all_themes();
+        let idx = themes
+            .iter()
+            .position(|t| t.id == self.settings.theme)
+            .unwrap_or(0);
+        let next = &themes[(idx + 1) % themes.len()];
+        self.set_theme(next.id, cx);
+    }
+
+    pub(crate) fn toggle_locale(&mut self, cx: &mut Context<Self>) {
         self.settings.locale = match self.settings.locale {
             Locale::ZhCn => Locale::En,
             Locale::En => Locale::ZhCn,
         };
-        save_settings(&self.settings);
+        self.persist_settings();
         cx.notify();
     }
 
-    fn reload_ssh_hosts(&mut self, cx: &mut Context<Self>) {
-        self.ssh_hosts = load_ssh_hosts();
+    pub(crate) fn reload_ssh_hosts(&mut self, cx: &mut Context<Self>) {
+        self.ssh_hosts = self.storage.list_hosts().unwrap_or_default();
         self.status_message = format!(
             "{} ({})",
             t(self.settings.locale, "Hosts"),
             self.ssh_hosts.len()
         )
         .into();
+        cx.notify();
+    }
+
+    pub(crate) fn refresh_logs(&mut self, cx: &mut Context<Self>) {
+        self.logs = self.storage.list_logs(200).unwrap_or_default();
+        cx.notify();
+    }
+
+    pub(crate) fn clear_logs(&mut self, cx: &mut Context<Self>) {
+        let _ = self.storage.clear_logs();
+        self.logs.clear();
+        cx.notify();
+    }
+
+    pub(crate) fn open_host_form(
+        &mut self,
+        existing: Option<&SshHostEntry>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let name = cx.new(|cx| {
+            TextInput::new("Production Server", cx)
+                .with_value(existing.map(|h| h.name.clone()).unwrap_or_default())
+        });
+        let hostname = cx.new(|cx| {
+            TextInput::new("192.168.1.10", cx)
+                .with_value(existing.map(|h| h.hostname.clone()).unwrap_or_default())
+        });
+        let port = cx.new(|cx| {
+            TextInput::new("22", cx)
+                .with_value(existing.map(|h| h.port.to_string()).unwrap_or_else(|| "22".into()))
+        });
+        let username = cx.new(|cx| {
+            TextInput::new("root", cx)
+                .with_value(existing.map(|h| h.username.clone()).unwrap_or_else(|| "root".into()))
+        });
+        let group = cx.new(|cx| {
+            TextInput::new("UNGROUPED", cx).with_value(
+                existing
+                    .map(|h| h.group_name.clone())
+                    .unwrap_or_else(|| "UNGROUPED".into()),
+            )
+        });
+        let password = cx.new(|cx| {
+            TextInput::new("Optional password", cx)
+                .password()
+                .with_value(
+                    existing
+                        .and_then(|h| h.password.clone())
+                        .unwrap_or_default(),
+                )
+        });
+        let identity_file = cx.new(|cx| {
+            TextInput::new("~/.ssh/id_ed25519", cx).with_value(
+                existing
+                    .and_then(|h| h.identity_file.clone())
+                    .unwrap_or_default(),
+            )
+        });
+        name.read(cx).focus_handle().focus(window);
+        self.modal = ActiveModal::HostForm(HostFormState {
+            editing_id: existing.map(|h| h.id.clone()),
+            name,
+            hostname,
+            port,
+            username,
+            group,
+            password,
+            identity_file,
+            color: existing
+                .map(|h| h.color.clone())
+                .unwrap_or_else(|| "#059669".into()),
+        });
+        cx.notify();
+    }
+
+    pub(crate) fn save_host_form(&mut self, cx: &mut Context<Self>) {
+        if let ActiveModal::HostForm(ref form) = self.modal {
+            let name = form.name.read(cx).value().trim().to_string();
+            let hostname = form.hostname.read(cx).value().trim().to_string();
+            if name.is_empty() || hostname.is_empty() {
+                self.status_message = "Name and Hostname are required".into();
+                cx.notify();
+                return;
+            }
+            let port = form.port.read(cx).value().trim().parse::<u16>().unwrap_or(22);
+            let username = {
+                let u = form.username.read(cx).value().trim().to_string();
+                if u.is_empty() { "root".into() } else { u }
+            };
+            let group_name = {
+                let g = form.group.read(cx).value().trim().to_string();
+                if g.is_empty() { "UNGROUPED".into() } else { g }
+            };
+            let password = {
+                let p = form.password.read(cx).value().to_string();
+                if p.is_empty() { None } else { Some(p) }
+            };
+            let identity_file = {
+                let f = form.identity_file.read(cx).value().trim().to_string();
+                if f.is_empty() { None } else { Some(f) }
+            };
+            let entry = SshHostEntry {
+                id: form
+                    .editing_id
+                    .clone()
+                    .unwrap_or_else(|| Uuid::new_v4().to_string()),
+                name: name.clone(),
+                hostname,
+                port,
+                username,
+                group_name,
+                color: form.color.clone(),
+                password,
+                identity_file,
+                passphrase: None,
+            };
+            let _ = self.storage.upsert_host(&entry);
+            let _ = self
+                .storage
+                .append_log("INFO", "ssh", &format!("Saved host: {name}"), None);
+            self.ssh_hosts = self.storage.list_hosts().unwrap_or_default();
+            if self.sftp_state.host_id.is_none() {
+                self.sftp_state.host_id = Some(entry.id.clone());
+            }
+            if self.ops_state.host_id.is_none() {
+                self.ops_state.host_id = Some(entry.id);
+            }
+            self.modal = ActiveModal::None;
+            self.status_message = format!("Saved host: {name}").into();
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn delete_editing_host(&mut self, cx: &mut Context<Self>) {
+        if let ActiveModal::HostForm(ref form) = self.modal {
+            if let Some(ref id) = form.editing_id {
+                let _ = self.storage.delete_host(id);
+                let _ = self
+                    .storage
+                    .append_log("WARN", "ssh", &format!("Deleted host id={id}"), None);
+                self.ssh_hosts = self.storage.list_hosts().unwrap_or_default();
+            }
+            self.modal = ActiveModal::None;
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn toggle_mcp_server(&mut self, cx: &mut Context<Self>) {
+        if let Some(mut handle) = self.mcp_handle.take() {
+            handle.stop();
+            self.settings.mcp.enabled = false;
+            let _ = self.storage.append_log("INFO", "mcp", "MCP server stopped", None);
+        } else {
+            self.settings.mcp.enabled = true;
+            self.mcp_handle = Some(spawn_mcp_server_background(
+                self.storage.clone(),
+                self.settings.mcp.clone(),
+            ));
+        }
+        self.persist_settings();
+        cx.notify();
+    }
+
+    pub(crate) fn sftp_refresh_remote(&mut self, cx: &mut Context<Self>) {
+        let Some(host_id) = self.sftp_state.host_id.clone() else {
+            self.sftp_state.status = "No SSH host selected".into();
+            cx.notify();
+            return;
+        };
+        let Some(host) = self.ssh_hosts.iter().find(|h| h.id == host_id).cloned() else {
+            return;
+        };
+        let remote_dir = self.sftp_state.remote_dir.clone();
+        match sftp_list_dir(&host, &remote_dir) {
+            Ok(entries) => {
+                self.sftp_state.status = format!("{} items in {}", entries.len(), remote_dir);
+                self.sftp_state.remote_entries = entries;
+            }
+            Err(err) => {
+                self.sftp_state.status = format!("SFTP error: {err:#}");
+                let _ = self
+                    .storage
+                    .append_log("ERROR", "sftp", &self.sftp_state.status, None);
+            }
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn sftp_upload_local_file(&mut self, local_path: PathBuf, cx: &mut Context<Self>) {
+        let Some(host_id) = self.sftp_state.host_id.clone() else {
+            return;
+        };
+        let Some(host) = self.ssh_hosts.iter().find(|h| h.id == host_id).cloned() else {
+            return;
+        };
+        let file_name = local_path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "upload.bin".into());
+        let base = self.sftp_state.remote_dir.trim_end_matches('/');
+        let remote_path = if base.is_empty() {
+            format!("/{file_name}")
+        } else {
+            format!("{base}/{file_name}")
+        };
+        match sftp_upload_file(&host, &local_path, &remote_path) {
+            Ok(bytes) => {
+                self.sftp_state.status = format!("Uploaded {file_name} ({bytes} B)");
+                let _ = self
+                    .storage
+                    .append_log("INFO", "sftp", &self.sftp_state.status, None);
+                self.sftp_refresh_remote(cx);
+            }
+            Err(err) => {
+                self.sftp_state.status = format!("Upload failed: {err:#}");
+                cx.notify();
+            }
+        }
+    }
+
+    pub(crate) fn sftp_download_remote_file(
+        &mut self,
+        remote_path: String,
+        name: String,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(host_id) = self.sftp_state.host_id.clone() else {
+            return;
+        };
+        let Some(host) = self.ssh_hosts.iter().find(|h| h.id == host_id).cloned() else {
+            return;
+        };
+        let local_dest = self.sftp_state.local_dir.join(&name);
+        match sftp_download_file(&host, &remote_path, &local_dest) {
+            Ok(bytes) => {
+                self.sftp_state.status = format!("Downloaded {name} ({bytes} B)");
+                self.sftp_state.local_entries = list_local_dir(&self.sftp_state.local_dir);
+                let _ = self
+                    .storage
+                    .append_log("INFO", "sftp", &self.sftp_state.status, None);
+            }
+            Err(err) => {
+                self.sftp_state.status = format!("Download failed: {err:#}");
+            }
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn sftp_delete_remote(
+        &mut self,
+        remote_path: String,
+        is_dir: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(host_id) = self.sftp_state.host_id.clone() else {
+            return;
+        };
+        let Some(host) = self.ssh_hosts.iter().find(|h| h.id == host_id).cloned() else {
+            return;
+        };
+        match sftp_remove(&host, &remote_path, is_dir) {
+            Ok(()) => {
+                self.sftp_state.status = format!("Deleted {remote_path}");
+                self.sftp_refresh_remote(cx);
+            }
+            Err(err) => {
+                self.sftp_state.status = format!("Delete failed: {err:#}");
+                cx.notify();
+            }
+        }
+    }
+
+    pub(crate) fn monitor_refresh_all(&mut self, cx: &mut Context<Self>) {
+        let mut snaps = Vec::new();
+        for host_id in &self.monitor_state.watched_host_ids {
+            if let Some(host) = self.ssh_hosts.iter().find(|h| &h.id == host_id) {
+                match fetch_host_metrics(host) {
+                    Ok(m) => snaps.push(MonitorHostSnapshot {
+                        host_name: host.name.clone(),
+                        metrics: Some(m),
+                        error: None,
+                    }),
+                    Err(e) => snaps.push(MonitorHostSnapshot {
+                        host_name: host.name.clone(),
+                        metrics: None,
+                        error: Some(format!("{e:#}")),
+                    }),
+                }
+            }
+        }
+        self.monitor_state.status = format!("Refreshed {} host(s)", snaps.len());
+        self.monitor_state.snapshots = snaps;
+        cx.notify();
+    }
+
+    pub(crate) fn ops_refresh(&mut self, cx: &mut Context<Self>) {
+        let Some(host_id) = self.ops_state.host_id.clone() else {
+            self.ops_state.status = "Select an SSH host first".into();
+            cx.notify();
+            return;
+        };
+        let Some(host) = self.ssh_hosts.iter().find(|h| h.id == host_id).cloned() else {
+            return;
+        };
+        match self.ops_state.sub_tab {
+            OpsSubTab::Processes => match fetch_processes(&host) {
+                Ok(list) => {
+                    self.ops_state.status = format!("{} processes", list.len());
+                    self.ops_state.processes = list;
+                }
+                Err(e) => self.ops_state.status = format!("Error: {e:#}"),
+            },
+            OpsSubTab::Ports => match fetch_ports(&host) {
+                Ok(list) => {
+                    self.ops_state.status = format!("{} listening ports", list.len());
+                    self.ops_state.ports = list;
+                }
+                Err(e) => self.ops_state.status = format!("Error: {e:#}"),
+            },
+            OpsSubTab::Docker => match fetch_docker_containers(&host) {
+                Ok(list) => {
+                    self.ops_state.status = format!("{} containers", list.len());
+                    self.ops_state.containers = list;
+                }
+                Err(e) => self.ops_state.status = format!("Docker error: {e:#}"),
+            },
+            OpsSubTab::Tunnels => {
+                self.tunnels = self.storage.list_tunnels().unwrap_or_default();
+                self.ops_state.status = format!("{} saved tunnels", self.tunnels.len());
+            }
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn ops_inspect_pid(&mut self, pid: u32, cx: &mut Context<Self>) {
+        let Some(host_id) = self.ops_state.host_id.clone() else {
+            return;
+        };
+        let Some(host) = self.ssh_hosts.iter().find(|h| h.id == host_id).cloned() else {
+            return;
+        };
+        match fetch_process_cwd(&host, pid) {
+            Ok(info) => self.ops_state.selected_pid_detail = Some(format!("PID {pid}: {info}")),
+            Err(e) => self.ops_state.selected_pid_detail = Some(format!("PID {pid}: {e:#}")),
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn ops_kill_pid(&mut self, pid: u32, force: bool, cx: &mut Context<Self>) {
+        let Some(host_id) = self.ops_state.host_id.clone() else {
+            return;
+        };
+        let Some(host) = self.ssh_hosts.iter().find(|h| h.id == host_id).cloned() else {
+            return;
+        };
+        match kill_remote_process(&host, pid, force) {
+            Ok(msg) => {
+                self.ops_state.status = msg;
+                self.ops_refresh(cx);
+            }
+            Err(e) => {
+                self.ops_state.status = format!("Kill failed: {e:#}");
+                cx.notify();
+            }
+        }
+    }
+
+    pub(crate) fn ops_docker_action(
+        &mut self,
+        container_id: String,
+        action: &'static str,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(host_id) = self.ops_state.host_id.clone() else {
+            return;
+        };
+        let Some(host) = self.ssh_hosts.iter().find(|h| h.id == host_id).cloned() else {
+            return;
+        };
+        match docker_action(&host, &container_id, action) {
+            Ok(msg) => {
+                self.ops_state.status = msg;
+                self.ops_refresh(cx);
+            }
+            Err(e) => {
+                self.ops_state.status = format!("Docker {action} failed: {e:#}");
+                cx.notify();
+            }
+        }
+    }
+
+    pub(crate) fn toggle_tunnel(&mut self, profile: TunnelProfile, cx: &mut Context<Self>) {
+        if let Some(mut handle) = self.active_tunnels.remove(&profile.id) {
+            handle.stop();
+            self.ops_state.status = format!("Stopped tunnel {}", profile.name);
+            let _ = self
+                .storage
+                .append_log("INFO", "tunnel", &self.ops_state.status, None);
+            cx.notify();
+            return;
+        }
+        let Some(host) = self.ssh_hosts.iter().find(|h| h.id == profile.host_id).cloned() else {
+            self.ops_state.status = "Tunnel host not found".into();
+            cx.notify();
+            return;
+        };
+        match start_local_tunnel(host, profile.clone()) {
+            Ok(handle) => {
+                self.ops_state.status = format!(
+                    "Tunnel {} active: {}:{} -> {}:{}",
+                    profile.name,
+                    profile.local_host,
+                    profile.local_port,
+                    profile.remote_host,
+                    profile.remote_port
+                );
+                let _ = self
+                    .storage
+                    .append_log("INFO", "tunnel", &self.ops_state.status, None);
+                self.active_tunnels.insert(profile.id, handle);
+            }
+            Err(e) => {
+                self.ops_state.status = format!("Tunnel start failed: {e:#}");
+            }
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn create_sample_tunnel(&mut self, cx: &mut Context<Self>) {
+        let Some(host_id) = self.ops_state.host_id.clone() else {
+            return;
+        };
+        let next_port = 18080 + (self.tunnels.len() as u16);
+        let profile = TunnelProfile {
+            id: Uuid::new_v4().to_string(),
+            host_id,
+            name: format!("Local Forward :{next_port}"),
+            local_host: "127.0.0.1".into(),
+            local_port: next_port,
+            remote_host: "127.0.0.1".into(),
+            remote_port: 80,
+        };
+        let _ = self.storage.upsert_tunnel(&profile);
+        self.tunnels = self.storage.list_tunnels().unwrap_or_default();
+        self.ops_state.status = format!("Added tunnel {}", profile.name);
         cx.notify();
     }
 }
@@ -300,26 +1017,39 @@ impl Render for HyperShellWorkspace {
         let theme = theme_by_id(self.settings.theme);
         let locale = self.settings.locale;
 
-        let active_tab = self
+        let active_tab_idx = self
             .active_tab_id
-            .and_then(|id| self.tabs.iter().find(|t| t.id == id));
-        let split_tab = self
+            .and_then(|id| self.tabs.iter().position(|t| t.id == id));
+        let split_tab_idx = self
             .split_tab_id
-            .and_then(|id| self.tabs.iter().find(|t| t.id == id));
+            .and_then(|id| self.tabs.iter().position(|t| t.id == id));
 
-        let active_kind_badge = match active_tab.map(|t| t.kind) {
+        let active_kind_badge = match active_tab_idx.map(|i| self.tabs[i].kind) {
             Some(SessionKind::Local) => "LOCAL",
             Some(SessionKind::Ssh) => "SSH",
+            Some(SessionKind::Sftp) => "SFTP",
+            Some(SessionKind::Monitor) => "MONITOR",
+            Some(SessionKind::Ops) => "OPS",
+            Some(SessionKind::Logs) => "LOGS",
             None => "IDLE",
         };
-        let active_title_label = active_tab
-            .map(|t| t.title.clone())
+        let active_title_label = active_tab_idx
+            .map(|i| self.tabs[i].title.clone())
             .unwrap_or_else(|| self.status_message.clone());
-        let resolved_font = active_tab
-            .map(|t| t.view.read(cx).resolved_font_name())
-            .unwrap_or_else(|| SharedString::from("—"));
+        let resolved_font = active_tab_idx
+            .and_then(|i| match &self.tabs[i].body {
+                TabBody::Terminal { view, .. } => Some(view.read(cx).resolved_font_name()),
+                _ => None,
+            })
+            .unwrap_or_else(|| {
+                if self.mcp_handle.is_some() {
+                    SharedString::from(format!("MCP :{}", self.settings.mcp.port))
+                } else {
+                    SharedString::from("—")
+                }
+            });
 
-        // ── 0. Custom Seamless Frameless Title Bar (34px, matches Electron HyperShell) ──
+        // ── 0. Custom Seamless Frameless Title Bar (34px) ──
         let title_bar = div()
             .h(px(34.0))
             .w_full()
@@ -331,14 +1061,12 @@ impl Render for HyperShellWorkspace {
             .border_b_1()
             .border_color(rgb(theme.border))
             .child(
-                // Left drag region spacer to keep title centered
                 div()
                     .w(px(196.0))
                     .h_full()
                     .window_control_area(WindowControlArea::Drag),
             )
             .child(
-                // Centered draggable title
                 div()
                     .flex_1()
                     .h_full()
@@ -351,7 +1079,6 @@ impl Render for HyperShellWorkspace {
                     .child("HyperShell"),
             )
             .child(
-                // Right-aligned utility icons + Windows window controls
                 div()
                     .h_full()
                     .flex()
@@ -417,7 +1144,6 @@ impl Render for HyperShellWorkspace {
                             )
                             .child(icon(ICON_GLOBE, 14.0, theme.text_secondary)),
                     )
-                    // Minimize
                     .child(
                         div()
                             .id("win-min")
@@ -437,7 +1163,6 @@ impl Render for HyperShellWorkspace {
                             )
                             .child(icon(ICON_MINIMIZE, 13.0, theme.text_secondary)),
                     )
-                    // Maximize / Restore
                     .child(
                         div()
                             .id("win-max")
@@ -457,7 +1182,6 @@ impl Render for HyperShellWorkspace {
                             )
                             .child(icon(ICON_MAXIMIZE, 12.0, theme.text_secondary)),
                     )
-                    // Close
                     .child(
                         div()
                             .id("win-close")
@@ -479,8 +1203,7 @@ impl Render for HyperShellWorkspace {
                     ),
             );
 
-        // ── 1. Left Activity Bar (42px, matches Electron HyperShell) ──
-        let default_shell_for_bar = self.local_shells.first().cloned();
+        // ── 1. Left Activity Bar (42px, every icon wired!) ──
         let activity_bar = div()
             .w(px(42.0))
             .flex_shrink_0()
@@ -543,11 +1266,20 @@ impl Render for HyperShellWorkspace {
                             .justify_center()
                             .cursor_pointer()
                             .hover(move |s| s.bg(rgb(theme.bg_hover)))
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(|this, _ev, window, cx| {
+                                    let input = cx.new(|cx| TextInput::new("Search shells, hosts, actions...", cx));
+                                    input.read(cx).focus_handle().focus(window);
+                                    this.modal = ActiveModal::QuickSearch(input);
+                                    cx.notify();
+                                }),
+                            )
                             .child(icon(ICON_SEARCH, 15.0, theme.text_secondary)),
                     )
                     .child(
                         div()
-                            .id("act-split")
+                            .id("act-sftp")
                             .w(px(30.0))
                             .h(px(30.0))
                             .rounded(px(6.0))
@@ -555,27 +1287,43 @@ impl Render for HyperShellWorkspace {
                             .items_center()
                             .justify_center()
                             .cursor_pointer()
-                            .bg(if self.split_tab_id.is_some() {
-                                rgb(theme.bg_active)
-                            } else {
-                                rgb(theme.bg_sidebar)
-                            })
                             .hover(move |s| s.bg(rgb(theme.bg_hover)))
                             .on_mouse_down(
                                 MouseButton::Left,
-                                cx.listener(|this, _ev, window, cx| {
-                                    this.toggle_split(window, cx);
+                                cx.listener(|this, _ev, _window, cx| {
+                                    this.open_singleton_tab(
+                                        SessionKind::Sftp,
+                                        "SFTP File Manager",
+                                        ICON_FOLDER,
+                                        cx,
+                                    );
                                 }),
                             )
-                            .child(icon(
-                                ICON_SPLIT,
-                                15.0,
-                                if self.split_tab_id.is_some() {
-                                    theme.accent
-                                } else {
-                                    theme.text_secondary
-                                },
-                            )),
+                            .child(icon(ICON_FOLDER, 15.0, theme.text_secondary)),
+                    )
+                    .child(
+                        div()
+                            .id("act-ops")
+                            .w(px(30.0))
+                            .h(px(30.0))
+                            .rounded(px(6.0))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .cursor_pointer()
+                            .hover(move |s| s.bg(rgb(theme.bg_hover)))
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(|this, _ev, _window, cx| {
+                                    this.open_singleton_tab(
+                                        SessionKind::Ops,
+                                        "Ops Center",
+                                        ICON_BOX,
+                                        cx,
+                                    );
+                                }),
+                            )
+                            .child(icon(ICON_BOX, 15.0, theme.text_secondary)),
                     )
                     .child(
                         div()
@@ -588,6 +1336,17 @@ impl Render for HyperShellWorkspace {
                             .justify_center()
                             .cursor_pointer()
                             .hover(move |s| s.bg(rgb(theme.bg_hover)))
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(|this, _ev, _window, cx| {
+                                    this.open_singleton_tab(
+                                        SessionKind::Monitor,
+                                        "Host Monitor",
+                                        ICON_ACTIVITY,
+                                        cx,
+                                    );
+                                }),
+                            )
                             .child(icon(ICON_ACTIVITY, 15.0, theme.text_secondary)),
                     ),
             )
@@ -599,7 +1358,7 @@ impl Render for HyperShellWorkspace {
                     .gap(px(4.0))
                     .child(
                         div()
-                            .id("act-new-term")
+                            .id("act-add-host")
                             .w(px(30.0))
                             .h(px(30.0))
                             .rounded(px(6.0))
@@ -610,10 +1369,8 @@ impl Render for HyperShellWorkspace {
                             .hover(move |s| s.bg(rgb(theme.bg_hover)))
                             .on_mouse_down(
                                 MouseButton::Left,
-                                cx.listener(move |this, _ev, window, cx| {
-                                    if let Some(shell) = default_shell_for_bar.clone() {
-                                        this.open_local_tab(shell, false, window, cx);
-                                    }
+                                cx.listener(|this, _ev, window, cx| {
+                                    this.open_host_form(None, window, cx);
                                 }),
                             )
                             .child(icon(ICON_PLUS, 15.0, theme.text_secondary)),
@@ -629,6 +1386,17 @@ impl Render for HyperShellWorkspace {
                             .justify_center()
                             .cursor_pointer()
                             .hover(move |s| s.bg(rgb(theme.bg_hover)))
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(|this, _ev, _window, cx| {
+                                    this.open_singleton_tab(
+                                        SessionKind::Logs,
+                                        "System Logs",
+                                        ICON_LOGS,
+                                        cx,
+                                    );
+                                }),
+                            )
                             .child(icon(ICON_LOGS, 15.0, theme.text_secondary)),
                     )
                     .child(
@@ -645,14 +1413,15 @@ impl Render for HyperShellWorkspace {
                             .on_mouse_down(
                                 MouseButton::Left,
                                 cx.listener(|this, _ev, _window, cx| {
-                                    this.cycle_theme(cx);
+                                    this.modal = ActiveModal::Settings(SettingsSection::Appearance);
+                                    cx.notify();
                                 }),
                             )
                             .child(icon(ICON_SETTINGS, 15.0, theme.text_secondary)),
                     ),
             );
 
-        // ── 2. Collapsible Primary Sidebar (240px, matches Electron HyperShell) ──
+        // ── 2. Collapsible Primary Sidebar (240px) ──
         let default_shell_for_new = self.local_shells.first().cloned();
         let sidebar_el = if self.sidebar_open {
             let mut sidebar = div()
@@ -665,7 +1434,6 @@ impl Render for HyperShellWorkspace {
                 .border_r_1()
                 .border_color(rgb(theme.border));
 
-            // Centered Brand Header (`HyperShell>_`)
             sidebar = sidebar.child(
                 div()
                     .h(px(38.0))
@@ -686,10 +1454,9 @@ impl Render for HyperShellWorkspace {
                     ),
             );
 
-            // Scrollable sidebar body
             let mut body = div().flex_1().flex().flex_col().p(px(10.0)).gap(px(12.0));
 
-            // Section 1: 本地 (Local)
+            // Section 1: Local Shells
             let mut local_section = div().flex().flex_col().gap(px(4.0)).child(
                 div()
                     .id("toggle-local-section")
@@ -727,7 +1494,6 @@ impl Render for HyperShellWorkspace {
             );
 
             if self.local_expanded {
-                // Compact action pill row (`新建` | `重新扫描`)
                 local_section = local_section.child(
                     div()
                         .flex()
@@ -812,7 +1578,7 @@ impl Render for HyperShellWorkspace {
             }
             body = body.child(local_section);
 
-            // Section 2: 主机 (Hosts)
+            // Section 2: SSH Hosts
             let mut ssh_section = div().flex().flex_col().gap(px(4.0)).child(
                 div()
                     .px(px(4.0))
@@ -874,12 +1640,30 @@ impl Render for HyperShellWorkspace {
                                         }),
                                     )
                                     .child(icon(ICON_REFRESH, 12.0, theme.text_muted)),
+                            )
+                            .child(
+                                div()
+                                    .id("add-ssh-host-btn")
+                                    .w(px(22.0))
+                                    .h(px(22.0))
+                                    .rounded(px(4.0))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .cursor_pointer()
+                                    .hover(move |s| s.bg(rgb(theme.bg_hover)))
+                                    .on_mouse_down(
+                                        MouseButton::Left,
+                                        cx.listener(|this, _ev, window, cx| {
+                                            this.open_host_form(None, window, cx);
+                                        }),
+                                    )
+                                    .child(icon(ICON_PLUS, 13.0, theme.text_muted)),
                             ),
                     ),
             );
 
             if self.ssh_expanded {
-                // Group subheader: `UNGROUPED · N`
                 ssh_section = ssh_section.child(
                     div()
                         .px(px(6.0))
@@ -895,7 +1679,9 @@ impl Render for HyperShellWorkspace {
                 );
 
                 for (idx, host) in self.ssh_hosts.iter().enumerate() {
-                    let host_clone = host.clone();
+                    let host_for_open = host.clone();
+                    let host_for_edit = host.clone();
+                    let dot_color = parse_hex_color(&host.color, theme.success);
                     ssh_section = ssh_section.child(
                         div()
                             .id(("ssh-host", idx))
@@ -904,38 +1690,65 @@ impl Render for HyperShellWorkspace {
                             .rounded(px(6.0))
                             .flex()
                             .items_center()
-                            .gap(px(8.0))
+                            .justify_between()
+                            .gap(px(6.0))
                             .cursor_pointer()
                             .hover(move |s| s.bg(rgb(theme.bg_hover)))
                             .on_mouse_down(
                                 MouseButton::Left,
                                 cx.listener(move |this, _ev, window, cx| {
-                                    this.open_ssh_tab(host_clone.clone(), window, cx);
+                                    this.open_ssh_tab(host_for_open.clone(), window, cx);
                                 }),
-                            )
-                            .child(
-                                div()
-                                    .w(px(7.0))
-                                    .h(px(7.0))
-                                    .rounded_full()
-                                    .flex_shrink_0()
-                                    .bg(rgb(theme.success)),
                             )
                             .child(
                                 div()
                                     .min_w_0()
                                     .flex_1()
-                                    .text_xs()
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .text_color(rgb(theme.text_primary))
-                                    .child(host.name.clone()),
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(8.0))
+                                    .child(
+                                        div()
+                                            .w(px(7.0))
+                                            .h(px(7.0))
+                                            .rounded_full()
+                                            .flex_shrink_0()
+                                            .bg(rgb(dot_color)),
+                                    )
+                                    .child(
+                                        div()
+                                            .min_w_0()
+                                            .flex_1()
+                                            .text_xs()
+                                            .font_weight(FontWeight::MEDIUM)
+                                            .text_color(rgb(theme.text_primary))
+                                            .child(host.name.clone()),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .id(("edit-host", idx))
+                                    .w(px(20.0))
+                                    .h(px(20.0))
+                                    .rounded(px(4.0))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .hover(move |s| s.bg(rgb(theme.bg_active)))
+                                    .on_mouse_down(
+                                        MouseButton::Left,
+                                        cx.listener(move |this, _ev, window, cx| {
+                                            cx.stop_propagation();
+                                            this.open_host_form(Some(&host_for_edit), window, cx);
+                                        }),
+                                    )
+                                    .child(icon(ICON_EDIT, 11.0, theme.text_muted)),
                             ),
                     );
                 }
             }
             body = body.child(ssh_section);
 
-            // Clean Electron-style version footer
             sidebar = sidebar.child(body).child(
                 div()
                     .h(px(28.0))
@@ -955,7 +1768,7 @@ impl Render for HyperShellWorkspace {
             None
         };
 
-        // ── 3. Sleek Tab Bar (38px, matches Electron HyperShell) ──
+        // ── 3. Sleek Tab Bar (38px) ──
         let mut tabs_strip = div()
             .flex_1()
             .min_w_0()
@@ -1091,6 +1904,30 @@ impl Render for HyperShellWorkspace {
                     .pr(px(10.0))
                     .child(
                         div()
+                            .id("tabbar-sftp")
+                            .w(px(26.0))
+                            .h(px(26.0))
+                            .rounded(px(5.0))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .cursor_pointer()
+                            .hover(move |s| s.bg(rgb(theme.bg_hover)))
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(|this, _ev, _window, cx| {
+                                    this.open_singleton_tab(
+                                        SessionKind::Sftp,
+                                        "SFTP File Manager",
+                                        ICON_FOLDER,
+                                        cx,
+                                    );
+                                }),
+                            )
+                            .child(icon(ICON_FOLDER, 14.0, theme.text_muted)),
+                    )
+                    .child(
+                        div()
                             .id("tabbar-split")
                             .w(px(26.0))
                             .h(px(26.0))
@@ -1118,23 +1955,35 @@ impl Render for HyperShellWorkspace {
                     ),
             );
 
-        // ── 4. Main Terminal Viewport (with optional 50/50 split pane) ──
-        let terminal_area = match (active_tab, split_tab) {
-            (Some(primary), Some(secondary)) => div()
-                .flex_1()
-                .min_h_0()
-                .w_full()
-                .flex()
-                .flex_row()
-                .child(div().flex_1().h_full().child(primary.view.clone()))
-                .child(div().w(px(1.0)).h_full().bg(rgb(theme.border)))
-                .child(div().flex_1().h_full().child(secondary.view.clone())),
-            (Some(primary), None) => div()
-                .flex_1()
-                .min_h_0()
-                .w_full()
-                .child(primary.view.clone()),
-            (None, _) => div()
+        // ── 4. Main Content Area (Terminal / SFTP / Monitor / Ops / Logs) ──
+        let main_area = match active_tab_idx {
+            Some(idx) => match &self.tabs[idx].body {
+                TabBody::Terminal { view, .. } => {
+                    let primary = view.clone();
+                    if let Some(s_idx) = split_tab_idx {
+                        if let TabBody::Terminal { view: ref sec, .. } = self.tabs[s_idx].body {
+                            div()
+                                .flex_1()
+                                .min_h_0()
+                                .w_full()
+                                .flex()
+                                .flex_row()
+                                .child(div().flex_1().h_full().child(primary))
+                                .child(div().w(px(1.0)).h_full().bg(rgb(theme.border)))
+                                .child(div().flex_1().h_full().child(sec.clone()))
+                        } else {
+                            div().flex_1().min_h_0().w_full().child(primary)
+                        }
+                    } else {
+                        div().flex_1().min_h_0().w_full().child(primary)
+                    }
+                }
+                TabBody::Sftp => self.render_sftp_panel(theme, locale, cx),
+                TabBody::Monitor => self.render_monitor_panel(theme, locale, cx),
+                TabBody::Ops => self.render_ops_panel(theme, locale, cx),
+                TabBody::Logs => self.render_logs_panel(theme, locale, cx),
+            },
+            None => div()
                 .flex_1()
                 .min_h_0()
                 .w_full()
@@ -1156,7 +2005,7 @@ impl Render for HyperShellWorkspace {
                 ),
         };
 
-        // ── 5. Bottom Status Bar (24px, matches Electron HyperShell) ──
+        // ── 5. Bottom Status Bar (24px) ──
         let status_bar = div()
             .h(px(24.0))
             .w_full()
@@ -1201,13 +2050,31 @@ impl Render for HyperShellWorkspace {
                     )
                     .child(div().text_color(rgb(theme.text_muted)).child(resolved_font)),
             )
-            .child(div().child(format!(
-                "{} {}",
-                self.tabs.len(),
-                t(locale, "sessions")
-            )));
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(10.0))
+                    .child(
+                        div()
+                            .text_color(if self.mcp_handle.is_some() {
+                                rgb(theme.success)
+                            } else {
+                                rgb(theme.text_muted)
+                            })
+                            .child(if self.mcp_handle.is_some() {
+                                format!("● MCP :{}", self.settings.mcp.port)
+                            } else {
+                                "○ MCP".into()
+                            }),
+                    )
+                    .child(format!(
+                        "{} {}",
+                        self.tabs.len(),
+                        t(locale, "sessions")
+                    )),
+            );
 
-        // ── Root Layout: Custom Titlebar + Workbench Body + Status Bar ──
         let mut middle_row = div()
             .flex_1()
             .min_h_0()
@@ -1228,10 +2095,11 @@ impl Render for HyperShellWorkspace {
                 .flex()
                 .flex_col()
                 .child(tab_bar)
-                .child(terminal_area),
+                .child(main_area),
         );
 
-        div()
+        let mut root = div()
+            .relative()
             .size_full()
             .flex()
             .flex_col()
@@ -1239,6 +2107,12 @@ impl Render for HyperShellWorkspace {
             .text_color(rgb(theme.text_primary))
             .child(title_bar)
             .child(middle_row)
-            .child(status_bar)
+            .child(status_bar);
+
+        if let Some(modal_overlay) = self.render_active_modal(theme, locale, cx) {
+            root = root.child(modal_overlay);
+        }
+
+        root
     }
 }

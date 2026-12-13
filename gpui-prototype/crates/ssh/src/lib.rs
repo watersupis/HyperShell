@@ -1,3 +1,7 @@
+pub mod ops;
+pub mod sftp;
+pub mod tunnel;
+
 use anyhow::{Context, Result};
 use hypershell_core::SshHostEntry;
 use russh::ChannelMsg;
@@ -10,9 +14,20 @@ use std::time::Duration;
 use tokio::runtime::Runtime;
 use tokio::sync::mpsc as tokio_mpsc;
 
+pub use ops::{
+    DockerContainer, HostMetrics, RemotePort, RemoteProcess, docker_action,
+    fetch_docker_containers, fetch_host_metrics, fetch_ports, fetch_process_cwd, fetch_processes,
+    kill_remote_process,
+};
+pub use sftp::{
+    RemoteFileEntry, sftp_download_file, sftp_list_dir, sftp_mkdir, sftp_read_file, sftp_remove,
+    sftp_upload_file, sftp_write_file,
+};
+pub use tunnel::{TunnelHandle, start_local_tunnel};
+
 static TOKIO_RT: OnceLock<Runtime> = OnceLock::new();
 
-fn runtime() -> &'static Runtime {
+pub fn runtime() -> &'static Runtime {
     TOKIO_RT.get_or_init(|| {
         tokio::runtime::Builder::new_multi_thread()
             .enable_all()
@@ -20,6 +35,143 @@ fn runtime() -> &'static Runtime {
             .build()
             .expect("Failed to create Tokio runtime for SSH")
     })
+}
+
+pub(crate) struct SshClientHandler;
+
+impl client::Handler for SshClientHandler {
+    type Error = russh::Error;
+
+    async fn check_server_key(
+        &mut self,
+        _server_public_key: &PublicKeyOrCertificate,
+    ) -> Result<bool, Self::Error> {
+        Ok(true)
+    }
+}
+
+fn expand_tilde(raw: &str) -> PathBuf {
+    if let Some(rest) = raw.strip_prefix("~/").or_else(|| raw.strip_prefix("~\\")) {
+        if let Some(home) = dirs::home_dir() {
+            return home.join(rest);
+        }
+    }
+    PathBuf::from(raw)
+}
+
+pub(crate) async fn connect_and_auth(
+    host: &SshHostEntry,
+) -> Result<client::Handle<SshClientHandler>> {
+    let config = Arc::new(client::Config {
+        inactivity_timeout: Some(Duration::from_secs(300)),
+        keepalive_interval: Some(Duration::from_secs(30)),
+        ..Default::default()
+    });
+
+    let mut session = tokio::time::timeout(
+        Duration::from_secs(15),
+        client::connect(config, (host.hostname.as_str(), host.port), SshClientHandler),
+    )
+    .await
+    .with_context(|| format!("Timed out connecting to {}:{}", host.hostname, host.port))?
+    .with_context(|| format!("Failed to connect to {}:{}", host.hostname, host.port))?;
+
+    let mut authenticated = false;
+
+    if let Some(ref key_raw) = host.identity_file {
+        let trimmed = key_raw.trim();
+        if !trimmed.is_empty() {
+            let key_path = expand_tilde(trimmed);
+            if key_path.exists() {
+                let key_pair = load_secret_key(&key_path, host.passphrase.as_deref())
+                    .with_context(|| format!("Failed to load key {:?}", key_path))?;
+                let hash_alg = session.best_supported_rsa_hash().await?.flatten();
+                let res = session
+                    .authenticate_publickey(
+                        host.username.clone(),
+                        PrivateKeyWithHashAlg::new(Arc::new(key_pair), hash_alg),
+                    )
+                    .await?;
+                authenticated = res.success();
+            }
+        }
+    }
+
+    if !authenticated {
+        if let Some(ref password) = host.password {
+            if !password.is_empty() {
+                let res = session
+                    .authenticate_password(host.username.clone(), password.clone())
+                    .await?;
+                authenticated = res.success();
+            }
+        }
+    }
+
+    if !authenticated {
+        anyhow::bail!(
+            "SSH authentication failed for {}@{}:{}",
+            host.username,
+            host.hostname,
+            host.port
+        );
+    }
+
+    Ok(session)
+}
+
+#[derive(Debug, Clone)]
+pub struct ExecOutput {
+    pub stdout: String,
+    pub stderr: String,
+    pub exit_code: u32,
+}
+
+pub async fn exec_ssh_command_async(
+    host: &SshHostEntry,
+    command: &str,
+    timeout_secs: u64,
+) -> Result<ExecOutput> {
+    let session = connect_and_auth(host).await?;
+    let mut channel = session.channel_open_session().await?;
+    channel.exec(true, command).await?;
+
+    let mut stdout = Vec::new();
+    let mut stderr = Vec::new();
+    let mut exit_code: u32 = 0;
+
+    let read_fut = async {
+        while let Some(msg) = channel.wait().await {
+            match msg {
+                ChannelMsg::Data { ref data } => stdout.extend_from_slice(data),
+                ChannelMsg::ExtendedData { ref data, ext } => {
+                    if ext == 1 {
+                        stderr.extend_from_slice(data);
+                    }
+                }
+                ChannelMsg::ExitStatus { exit_status } => {
+                    exit_code = exit_status;
+                }
+                ChannelMsg::Eof | ChannelMsg::Close => break,
+                _ => {}
+            }
+        }
+    };
+
+    let _ = tokio::time::timeout(Duration::from_secs(timeout_secs.max(5)), read_fut).await;
+    let _ = session
+        .disconnect(russh::Disconnect::ByApplication, "done", "en")
+        .await;
+
+    Ok(ExecOutput {
+        stdout: String::from_utf8_lossy(&stdout).into_owned(),
+        stderr: String::from_utf8_lossy(&stderr).into_owned(),
+        exit_code,
+    })
+}
+
+pub fn exec_ssh_command(host: &SshHostEntry, command: &str, timeout_secs: u64) -> Result<ExecOutput> {
+    runtime().block_on(exec_ssh_command_async(host, command, timeout_secs))
 }
 
 enum SshControl {
@@ -94,28 +246,6 @@ pub struct SshStreams {
     pub resizer: Box<dyn Fn(usize, usize) + Send + Sync>,
 }
 
-struct PrototypeSshHandler;
-
-impl client::Handler for PrototypeSshHandler {
-    type Error = russh::Error;
-
-    async fn check_server_key(
-        &mut self,
-        _server_public_key: &PublicKeyOrCertificate,
-    ) -> Result<bool, Self::Error> {
-        Ok(true)
-    }
-}
-
-fn expand_tilde(raw: &str) -> PathBuf {
-    if let Some(rest) = raw.strip_prefix("~/").or_else(|| raw.strip_prefix("~\\")) {
-        if let Some(home) = dirs::home_dir() {
-            return home.join(rest);
-        }
-    }
-    PathBuf::from(raw)
-}
-
 async fn run_ssh_session(
     host: SshHostEntry,
     cols: u32,
@@ -129,55 +259,7 @@ async fn run_ssh_session(
     );
     let _ = out_tx.send(banner.into_bytes());
 
-    let config = Arc::new(client::Config {
-        inactivity_timeout: Some(Duration::from_secs(300)),
-        keepalive_interval: Some(Duration::from_secs(30)),
-        ..Default::default()
-    });
-
-    let mut session = client::connect(
-        config,
-        (host.hostname.as_str(), host.port),
-        PrototypeSshHandler,
-    )
-    .await
-    .with_context(|| format!("Failed to connect to {}:{}", host.hostname, host.port))?;
-
-    let mut authenticated = false;
-
-    if let Some(ref key_raw) = host.identity_file {
-        let key_path = expand_tilde(key_raw);
-        if key_path.exists() {
-            let key_pair = load_secret_key(&key_path, host.passphrase.as_deref())
-                .with_context(|| format!("Failed to load key {:?}", key_path))?;
-            let hash_alg = session.best_supported_rsa_hash().await?.flatten();
-            let res = session
-                .authenticate_publickey(
-                    host.username.clone(),
-                    PrivateKeyWithHashAlg::new(Arc::new(key_pair), hash_alg),
-                )
-                .await?;
-            authenticated = res.success();
-        }
-    }
-
-    if !authenticated {
-        if let Some(ref password) = host.password {
-            let res = session
-                .authenticate_password(host.username.clone(), password.clone())
-                .await?;
-            authenticated = res.success();
-        }
-    }
-
-    if !authenticated {
-        anyhow::bail!(
-            "SSH authentication failed for {}@{}",
-            host.username,
-            host.hostname
-        );
-    }
-
+    let session = connect_and_auth(&host).await?;
     let mut channel = session.channel_open_session().await?;
     channel
         .request_pty(false, "xterm-256color", cols, rows, 0, 0, &[])
