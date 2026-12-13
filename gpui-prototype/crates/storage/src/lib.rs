@@ -5,9 +5,10 @@ use hypershell_core::{
     load_ssh_hosts,
 };
 use parking_lot::Mutex;
-use rusqlite::{Connection, params};
+use rusqlite::{Connection, OpenFlags, params};
+use std::collections::HashMap;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use uuid::Uuid;
 
@@ -90,7 +91,100 @@ impl Storage {
         Ok(storage)
     }
 
+    pub fn electron_hypershell_db_path() -> Option<PathBuf> {
+        let base = dirs::config_dir()?;
+        let candidates = [
+            base.join("HyperShell").join("hypershell.db"),
+            base.join("@hypershell").join("desktop").join("hypershell.db"),
+        ];
+        candidates.into_iter().find(|p| p.exists())
+    }
+
+    fn map_electron_color(raw: Option<&str>) -> String {
+        match raw.unwrap_or("").trim().to_ascii_lowercase().as_str() {
+            "red" => "#ef4444",
+            "orange" => "#f97316",
+            "yellow" => "#d97706",
+            "green" => "#059669",
+            "blue" => "#2563eb",
+            "cyan" => "#0891b2",
+            "purple" => "#7c3aed",
+            "pink" => "#db2777",
+            hex if hex.starts_with('#') => return hex.to_string(),
+            _ => "#059669",
+        }
+        .to_string()
+    }
+
+    pub fn import_from_electron_hypershell(&self) -> Result<usize> {
+        let Some(src_path) = Self::electron_hypershell_db_path() else {
+            return Ok(0);
+        };
+        let src = Connection::open_with_flags(
+            &src_path,
+            OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        )
+        .with_context(|| format!("Failed to open Electron HyperShell DB at {:?}", src_path))?;
+
+        let mut group_names: HashMap<String, String> = HashMap::new();
+        if let Ok(mut gstmt) = src.prepare("SELECT id, name FROM host_groups") {
+            if let Ok(rows) = gstmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))) {
+                for row in rows.flatten() {
+                    group_names.insert(row.0, row.1);
+                }
+            }
+        }
+
+        let mut stmt = src.prepare(
+            "SELECT id, name, hostname, port, username, identity_file, color, group_id FROM hosts",
+        )?;
+        let rows = stmt.query_map([], |r| {
+            let group_id: Option<String> = r.get(7)?;
+            let group_name = group_id
+                .as_deref()
+                .and_then(|gid| group_names.get(gid))
+                .cloned()
+                .unwrap_or_else(|| "UNGROUPED".to_string());
+            let color: Option<String> = r.get(6)?;
+            Ok(SshHostEntry {
+                id: r.get(0)?,
+                name: r.get(1)?,
+                hostname: r.get(2)?,
+                port: r.get::<_, Option<i64>>(3)?.unwrap_or(22) as u16,
+                username: r.get::<_, Option<String>>(4)?.unwrap_or_else(|| "root".to_string()),
+                group_name,
+                color: Self::map_electron_color(color.as_deref()),
+                password: None,
+                identity_file: r.get(5)?,
+                passphrase: None,
+            })
+        })?;
+
+        let mut imported = 0usize;
+        for row in rows.flatten() {
+            if self.upsert_host(&row).is_ok() {
+                imported += 1;
+            }
+        }
+
+        if imported > 0 {
+            let _ = self.conn.lock().execute(
+                "DELETE FROM hosts WHERE hostname = '127.0.0.1' AND name LIKE 'example-server%'",
+                [],
+            );
+            let _ = self.append_log(
+                "INFO",
+                "app",
+                &format!("Imported {imported} host(s) from Electron HyperShell DB"),
+                Some(&src_path.display().to_string()),
+            );
+        }
+        Ok(imported)
+    }
+
     fn migrate_legacy_files_if_needed(&self) -> Result<()> {
+        let _ = self.import_from_electron_hypershell();
+
         let count: i64 = self
             .conn
             .lock()

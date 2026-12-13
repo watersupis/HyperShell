@@ -6,6 +6,7 @@ edition.workspace = true
 [dependencies]
 anyhow.workspace = true
 chrono.workspace = true
+dirs.workspace = true
 hypershell-core = { path = "../core" }
 parking_lot.workspace = true
 rusqlite.workspace = true
