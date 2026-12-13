@@ -1,10 +1,11 @@
+use crate::context_menu::{ContextAction, ContextMenuItem};
 use crate::icons::{
     ICON_ACTIVITY, ICON_BOX, ICON_CLOSE, ICON_CPU, ICON_DOWNLOAD, ICON_FILE, ICON_FOLDER,
     ICON_LOGS, ICON_NETWORK, ICON_SERVER, ICON_TRASH, ICON_UPLOAD, icon,
 };
 use crate::workspace::{HyperShellWorkspace, LogFilter, OpsSubTab, SftpState, list_local_dir};
 use gpui::{
-    Context, Div, FontWeight, InteractiveElement, MouseButton, ParentElement,
+    Context, Div, FontWeight, InteractiveElement, MouseButton, MouseDownEvent, ParentElement,
     StatefulInteractiveElement, Styled, div, px, rgb,
 };
 use hypershell_core::{AppTheme, Locale, t};
@@ -202,6 +203,7 @@ impl HyperShellWorkspace {
                 continue;
             }
             let path = entry.path.clone();
+            let path_ctx = entry.path.clone();
             let is_dir = entry.is_dir;
             let upload_path = entry.path.clone();
             local_rows = local_rows.child(
@@ -226,6 +228,28 @@ impl HyperShellWorkspace {
                                 }
                                 cx.notify();
                             }
+                        }),
+                    )
+                    .on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(move |this, ev: &MouseDownEvent, _window, cx| {
+                            cx.stop_propagation();
+                            let mut items = Vec::new();
+                            if !is_dir {
+                                items.push(ContextMenuItem {
+                                    label: "上传到远程目录".into(),
+                                    danger: false,
+                                    separator_before: false,
+                                    action: ContextAction::SftpUpload(tab_id, path_ctx.clone()),
+                                });
+                            }
+                            items.push(ContextMenuItem {
+                                label: "复制本地路径".into(),
+                                danger: false,
+                                separator_before: false,
+                                action: ContextAction::CopyText(path_ctx.display().to_string()),
+                            });
+                            this.show_context_menu(ev.position, items, cx);
                         }),
                     )
                     .child(
@@ -336,9 +360,12 @@ impl HyperShellWorkspace {
                 continue;
             }
             let rpath = entry.path.clone();
+            let rpath_ctx = entry.path.clone();
             let dl_path = entry.path.clone();
             let del_path = entry.path.clone();
             let name = entry.name.clone();
+            let name_ctx = entry.name.clone();
+            let host_id_ctx = sftp_state.host_id.clone();
             let is_dir = entry.is_dir;
             remote_rows = remote_rows.child(
                 div()
@@ -363,6 +390,63 @@ impl HyperShellWorkspace {
                             } else {
                                 this.sftp_preview_remote_file(tab_id, rpath.clone(), cx);
                             }
+                        }),
+                    )
+                    .on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(move |this, ev: &MouseDownEvent, _window, cx| {
+                            cx.stop_propagation();
+                            let mut items = vec![ContextMenuItem {
+                                label: if is_dir {
+                                    "进入目录".into()
+                                } else {
+                                    "预览文件内容".into()
+                                },
+                                danger: false,
+                                separator_before: false,
+                                action: ContextAction::SftpEnterOrPreview(
+                                    tab_id,
+                                    rpath_ctx.clone(),
+                                    is_dir,
+                                ),
+                            }];
+                            if !is_dir {
+                                items.push(ContextMenuItem {
+                                    label: "下载到本地目录".into(),
+                                    danger: false,
+                                    separator_before: false,
+                                    action: ContextAction::SftpDownload(
+                                        tab_id,
+                                        rpath_ctx.clone(),
+                                        name_ctx.clone(),
+                                    ),
+                                });
+                            }
+                            if let Some(ref hid) = host_id_ctx {
+                                items.push(ContextMenuItem {
+                                    label: "在此处打开终端".into(),
+                                    danger: false,
+                                    separator_before: false,
+                                    action: ContextAction::OpenSshHost(hid.clone()),
+                                });
+                            }
+                            items.push(ContextMenuItem {
+                                label: "复制远程路径".into(),
+                                danger: false,
+                                separator_before: false,
+                                action: ContextAction::CopyText(rpath_ctx.clone()),
+                            });
+                            items.push(ContextMenuItem {
+                                label: "删除".into(),
+                                danger: true,
+                                separator_before: true,
+                                action: ContextAction::SftpDelete(
+                                    tab_id,
+                                    rpath_ctx.clone(),
+                                    is_dir,
+                                ),
+                            });
+                            this.show_context_menu(ev.position, items, cx);
                         }),
                     )
                     .child(
@@ -1110,6 +1194,42 @@ impl HyperShellWorkspace {
                                     this.ops_inspect_pid(pid, cx);
                                 }),
                             )
+                            .on_mouse_down(
+                                MouseButton::Right,
+                                cx.listener(move |this, ev: &MouseDownEvent, _window, cx| {
+                                    cx.stop_propagation();
+                                    this.show_context_menu(
+                                        ev.position,
+                                        vec![
+                                            ContextMenuItem {
+                                                label: "查看进程目录与详情".into(),
+                                                danger: false,
+                                                separator_before: false,
+                                                action: ContextAction::OpsInspectPid(pid),
+                                            },
+                                            ContextMenuItem {
+                                                label: format!("复制 PID ({pid})"),
+                                                danger: false,
+                                                separator_before: false,
+                                                action: ContextAction::CopyText(pid.to_string()),
+                                            },
+                                            ContextMenuItem {
+                                                label: "终止进程 (TERM)".into(),
+                                                danger: true,
+                                                separator_before: true,
+                                                action: ContextAction::OpsKillPid(pid, false),
+                                            },
+                                            ContextMenuItem {
+                                                label: "强制结束进程 (KILL)".into(),
+                                                danger: true,
+                                                separator_before: false,
+                                                action: ContextAction::OpsKillPid(pid, true),
+                                            },
+                                        ],
+                                        cx,
+                                    );
+                                }),
+                            )
                             .child(div().w(px(62.0)).text_color(rgb(theme.accent)).child(p.pid.to_string()))
                             .child(div().w(px(72.0)).text_color(rgb(theme.text_secondary)).child(p.user.clone()))
                             .child(div().w(px(52.0)).child(format!("{}%", p.cpu)))
@@ -1148,6 +1268,7 @@ impl HyperShellWorkspace {
                         continue;
                     }
                     let pid_num = port.pid.parse::<u32>().ok();
+                    let port_str_ctx = port.port.clone();
                     content = content.child(
                         div()
                             .id(("port-row", idx))
@@ -1167,6 +1288,48 @@ impl HyperShellWorkspace {
                                         this.ops_state.selected_pid = Some(pid);
                                         this.ops_inspect_pid(pid, cx);
                                     }
+                                }),
+                            )
+                            .on_mouse_down(
+                                MouseButton::Right,
+                                cx.listener(move |this, ev: &MouseDownEvent, _window, cx| {
+                                    cx.stop_propagation();
+                                    let mut items = Vec::new();
+                                    if let Some(pid) = pid_num {
+                                        items.push(ContextMenuItem {
+                                            label: "查看占用程序与目录".into(),
+                                            danger: false,
+                                            separator_before: false,
+                                            action: ContextAction::OpsInspectPid(pid),
+                                        });
+                                        items.push(ContextMenuItem {
+                                            label: "在进程列表中定位".into(),
+                                            danger: false,
+                                            separator_before: false,
+                                            action: ContextAction::OpsJumpToPid(pid),
+                                        });
+                                    }
+                                    items.push(ContextMenuItem {
+                                        label: format!("复制端口 ({port_str_ctx})"),
+                                        danger: false,
+                                        separator_before: false,
+                                        action: ContextAction::CopyText(port_str_ctx.clone()),
+                                    });
+                                    if let Some(pid) = pid_num {
+                                        items.push(ContextMenuItem {
+                                            label: "终止占用进程 (TERM)".into(),
+                                            danger: true,
+                                            separator_before: true,
+                                            action: ContextAction::OpsKillPid(pid, false),
+                                        });
+                                        items.push(ContextMenuItem {
+                                            label: "强制结束占用进程 (KILL)".into(),
+                                            danger: true,
+                                            separator_before: false,
+                                            action: ContextAction::OpsKillPid(pid, true),
+                                        });
+                                    }
+                                    this.show_context_menu(ev.position, items, cx);
                                 }),
                             )
                             .child(div().w(px(48.0)).text_color(rgb(theme.accent)).child(port.proto.clone()))
