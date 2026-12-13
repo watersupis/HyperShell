@@ -1,7 +1,7 @@
 use crate::workspace::{HyperShellWorkspace, parse_hex_color};
 use gpui::{
-    Context, Div, InteractiveElement, MouseButton, ParentElement, Pixels, Point, Styled, Window,
-    div, px, rgb,
+    Context, Div, InteractiveElement, MouseButton, ParentElement, Pixels, Point,
+    StatefulInteractiveElement, Styled, Window, div, px, rgb,
 };
 use hypershell_core::AppTheme;
 use uuid::Uuid;
@@ -250,20 +250,29 @@ impl HyperShellWorkspace {
         let menu = self.context_menu.as_ref()?;
         let viewport = window.viewport_size();
         let menu_w = 216.0f32;
-        let extra_h = if menu.color_picker_host_id.is_some() { 56.0 } else { 0.0 };
-        let est_h = (menu.items.len() as f32) * 28.0 + 18.0 + extra_h;
+        let sep_count = menu.items.iter().filter(|i| i.separator_before).count() as f32;
+        let extra_h = if menu.color_picker_host_id.is_some() { 64.0 } else { 0.0 };
+        let est_h = (menu.items.len() as f32) * 32.0 + sep_count * 8.0 + 20.0 + extra_h;
         let vw: f32 = viewport.width.into();
         let vh: f32 = viewport.height.into();
+        let max_menu_h = (vh - 48.0).max(160.0);
+        let actual_h = est_h.min(max_menu_h);
         let raw_x: f32 = menu.position.x.into();
         let raw_y: f32 = menu.position.y.into();
-        let left = raw_x.min((vw - menu_w - 8.0).max(8.0)).max(4.0);
-        let top = raw_y.min((vh - est_h - 8.0).max(8.0)).max(4.0);
+        let left = raw_x.min((vw - menu_w - 10.0).max(8.0)).max(6.0);
+        let top = if raw_y + actual_h + 32.0 > vh {
+            (vh - actual_h - 32.0).max(8.0)
+        } else {
+            raw_y.max(8.0)
+        };
 
         let mut list = div()
+            .id("ctx-menu-scroll")
             .absolute()
             .left(px(left))
             .top(px(top))
             .w(px(menu_w))
+            .max_h(px(max_menu_h))
             .py(px(5.0))
             .rounded(px(8.0))
             .bg(rgb(theme.bg_surface))
@@ -272,6 +281,7 @@ impl HyperShellWorkspace {
             .shadow_md()
             .flex()
             .flex_col()
+            .overflow_y_scroll()
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
 
         for (idx, item) in menu.items.iter().enumerate() {

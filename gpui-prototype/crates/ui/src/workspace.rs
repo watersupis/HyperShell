@@ -1,19 +1,19 @@
 use crate::context_menu::{ContextAction, ContextMenuItem, ContextMenuState};
 use crate::icons::{
     ICON_ACTIVITY, ICON_BOX, ICON_CHEVRON_DOWN, ICON_CHEVRON_RIGHT, ICON_CLOSE, ICON_CMD,
-    ICON_CPU, ICON_EDIT, ICON_FOLDER, ICON_GLOBE, ICON_LOGS, ICON_MAXIMIZE, ICON_MINIMIZE,
-    ICON_MOON, ICON_NETWORK, ICON_PALETTE, ICON_PLUS, ICON_POWERSHELL, ICON_REFRESH, ICON_SEARCH,
-    ICON_SERVER, ICON_SETTINGS, ICON_SIDEBAR, ICON_SPLIT, ICON_SUN, ICON_TERMINAL, ICON_WSL, icon,
+    ICON_CPU, ICON_FOLDER, ICON_GRID, ICON_LOGS, ICON_MAXIMIZE, ICON_MINIMIZE, ICON_MOON,
+    ICON_NETWORK, ICON_PLUS, ICON_POWERSHELL, ICON_REFRESH, ICON_SEARCH, ICON_SERVER,
+    ICON_SETTINGS, ICON_SPLIT, ICON_SUN, ICON_TERMINAL, ICON_WSL, icon,
 };
 use crate::text_input::TextInput;
 use gpui::{
     AppContext, Context, Entity, FontWeight, InteractiveElement, IntoElement, KeyDownEvent,
-    MouseButton, MouseDownEvent, ParentElement, Render, SharedString, Styled, Window,
-    WindowControlArea, div, px, rgb,
+    MouseButton, MouseDownEvent, ParentElement, Render, SharedString, StatefulInteractiveElement,
+    Styled, Window, WindowControlArea, div, px, rgb,
 };
 use hypershell_core::{
     AppSettings, Locale, SavedSessionTab, SshHostEntry, SystemLogEntry, ThemeVariant,
-    TunnelProfile, all_themes, t, theme_by_id,
+    TunnelProfile, t, theme_by_id,
 };
 use hypershell_plugins::{
     PluginDescriptor,
@@ -825,16 +825,6 @@ impl HyperShellWorkspace {
         self.status_message =
             format!("{}: {}", t(self.settings.locale, "Theme"), next.label).into();
         cx.notify();
-    }
-
-    pub(crate) fn cycle_theme(&mut self, cx: &mut Context<Self>) {
-        let themes = all_themes();
-        let idx = themes
-            .iter()
-            .position(|t| t.id == self.settings.theme)
-            .unwrap_or(0);
-        let next = &themes[(idx + 1) % themes.len()];
-        self.set_theme(next.id, cx);
     }
 
     pub(crate) fn toggle_locale(&mut self, cx: &mut Context<Self>) {
@@ -1748,7 +1738,7 @@ impl Render for HyperShellWorkspace {
                     .child(
                         div()
                             .id("tb-dark-light")
-                            .w(px(32.0))
+                            .w(px(34.0))
                             .h_full()
                             .flex()
                             .items_center()
@@ -1769,42 +1759,6 @@ impl Render for HyperShellWorkspace {
                                 14.0,
                                 theme.text_secondary,
                             )),
-                    )
-                    .child(
-                        div()
-                            .id("tb-palette")
-                            .w(px(32.0))
-                            .h_full()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .cursor_pointer()
-                            .hover(move |s| s.bg(rgb(theme.bg_hover)))
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(|this, _ev, _window, cx| {
-                                    this.cycle_theme(cx);
-                                }),
-                            )
-                            .child(icon(ICON_PALETTE, 14.0, theme.text_secondary)),
-                    )
-                    .child(
-                        div()
-                            .id("tb-locale")
-                            .w(px(32.0))
-                            .h_full()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .cursor_pointer()
-                            .hover(move |s| s.bg(rgb(theme.bg_hover)))
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(|this, _ev, _window, cx| {
-                                    this.toggle_locale(cx);
-                                }),
-                            )
-                            .child(icon(ICON_GLOBE, 14.0, theme.text_secondary)),
                     )
                     .child(
                         div()
@@ -1910,7 +1864,7 @@ impl Render for HyperShellWorkspace {
                                 }),
                             )
                             .child(icon(
-                                ICON_SIDEBAR,
+                                ICON_SERVER,
                                 16.0,
                                 if self.sidebar_open {
                                     theme.text_primary
@@ -1941,32 +1895,6 @@ impl Render for HyperShellWorkspace {
                             )
                             .child(icon(ICON_SEARCH, 15.0, theme.text_secondary)),
                     )
-                    .child(if self.is_plugin_enabled("sftp") {
-                        div()
-                            .id("act-sftp")
-                            .w(px(30.0))
-                            .h(px(30.0))
-                            .rounded(px(6.0))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .cursor_pointer()
-                            .hover(move |s| s.bg(rgb(theme.bg_hover)))
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(|this, _ev, _window, cx| {
-                                    this.open_singleton_tab(
-                                        SessionKind::Sftp,
-                                        "SFTP File Manager",
-                                        ICON_FOLDER,
-                                        cx,
-                                    );
-                                }),
-                            )
-                            .child(icon(ICON_FOLDER, 15.0, theme.text_secondary))
-                    } else {
-                        div().id("act-sftp-hidden")
-                    })
                     .child(
                         div()
                             .id("act-plugins")
@@ -1984,12 +1912,12 @@ impl Render for HyperShellWorkspace {
                                     this.open_singleton_tab(
                                         SessionKind::Plugins,
                                         "Plugins",
-                                        ICON_BOX,
+                                        ICON_GRID,
                                         cx,
                                     );
                                 }),
                             )
-                            .child(icon(ICON_BOX, 15.0, theme.text_secondary)),
+                            .child(icon(ICON_GRID, 15.0, theme.text_secondary)),
                     )
                     .child(if self.is_plugin_enabled("org.hypershell.host-monitor") {
                         div()
@@ -2122,7 +2050,15 @@ impl Render for HyperShellWorkspace {
                     ),
             );
 
-            let mut body = div().flex_1().flex().flex_col().p(px(10.0)).gap(px(12.0));
+            let mut body = div()
+                .id("sidebar-body-scroll")
+                .flex_1()
+                .min_h_0()
+                .flex()
+                .flex_col()
+                .p(px(10.0))
+                .gap(px(12.0))
+                .overflow_y_scroll();
 
             // Section 1: Local Shells
             let mut local_section = div().flex().flex_col().gap(px(4.0)).child(
@@ -2490,8 +2426,6 @@ impl Render for HyperShellWorkspace {
 
                 for (idx, host) in filtered_hosts.into_iter().enumerate() {
                     let host_for_open = host.clone();
-                    let host_for_edit = host.clone();
-                    let host_id_for_sftp = host.id.clone();
                     let host_id_ctx = host.id.clone();
                     let host_name_ctx = host.name.clone();
                     let host_for_edit_port = host.port;
@@ -2514,8 +2448,7 @@ impl Render for HyperShellWorkspace {
                             .rounded(px(6.0))
                             .flex()
                             .items_center()
-                            .justify_between()
-                            .gap(px(4.0))
+                            .gap(px(7.0))
                             .cursor_pointer()
                             .hover(move |s| s.bg(rgb(theme.bg_hover)))
                             .on_mouse_down(
@@ -2613,80 +2546,28 @@ impl Render for HyperShellWorkspace {
                             )
                             .child(
                                 div()
-                                    .min_w_0()
-                                    .flex_1()
-                                    .flex()
-                                    .items_center()
-                                    .gap(px(7.0))
-                                    .child(
-                                        div()
-                                            .w(px(3.0))
-                                            .h(px(16.0))
-                                            .rounded_full()
-                                            .flex_shrink_0()
-                                            .bg(rgb(custom_bar_color.unwrap_or(theme.bg_sidebar))),
-                                    )
-                                    .child(
-                                        div()
-                                            .w(px(7.0))
-                                            .h(px(7.0))
-                                            .rounded_full()
-                                            .flex_shrink_0()
-                                            .bg(rgb(theme.success)),
-                                    )
-                                    .child(
-                                        div()
-                                            .min_w_0()
-                                            .flex_1()
-                                            .text_xs()
-                                            .font_weight(FontWeight::MEDIUM)
-                                            .text_color(rgb(theme.text_primary))
-                                            .child(host.name.clone()),
-                                    ),
+                                    .w(px(3.0))
+                                    .h(px(16.0))
+                                    .rounded_full()
+                                    .flex_shrink_0()
+                                    .bg(rgb(custom_bar_color.unwrap_or(theme.bg_sidebar))),
                             )
                             .child(
                                 div()
-                                    .flex()
-                                    .items_center()
-                                    .gap(px(2.0))
-                                    .child(
-                                        div()
-                                            .id(("sftp-host-quick", idx))
-                                            .w(px(20.0))
-                                            .h(px(20.0))
-                                            .rounded(px(4.0))
-                                            .flex()
-                                            .items_center()
-                                            .justify_center()
-                                            .hover(move |s| s.bg(rgb(theme.bg_active)))
-                                            .on_mouse_down(
-                                                MouseButton::Left,
-                                                cx.listener(move |this, _ev, _window, cx| {
-                                                    cx.stop_propagation();
-                                                    this.open_sftp_tab(Some(host_id_for_sftp.clone()), cx);
-                                                }),
-                                            )
-                                            .child(icon(ICON_FOLDER, 11.0, theme.accent)),
-                                    )
-                                    .child(
-                                        div()
-                                            .id(("edit-host", idx))
-                                            .w(px(20.0))
-                                            .h(px(20.0))
-                                            .rounded(px(4.0))
-                                            .flex()
-                                            .items_center()
-                                            .justify_center()
-                                            .hover(move |s| s.bg(rgb(theme.bg_active)))
-                                            .on_mouse_down(
-                                                MouseButton::Left,
-                                                cx.listener(move |this, _ev, window, cx| {
-                                                    cx.stop_propagation();
-                                                    this.open_host_form(Some(&host_for_edit), window, cx);
-                                                }),
-                                            )
-                                            .child(icon(ICON_EDIT, 11.0, theme.text_muted)),
-                                    ),
+                                    .w(px(7.0))
+                                    .h(px(7.0))
+                                    .rounded_full()
+                                    .flex_shrink_0()
+                                    .bg(rgb(theme.success)),
+                            )
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .flex_1()
+                                    .text_xs()
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(rgb(theme.text_primary))
+                                    .child(host.name.clone()),
                             ),
                     );
                 }
