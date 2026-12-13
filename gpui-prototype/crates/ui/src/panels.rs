@@ -1,6 +1,6 @@
 use crate::icons::{
-    ICON_ACTIVITY, ICON_BOX, ICON_CPU, ICON_DOWNLOAD, ICON_FILE, ICON_FOLDER, ICON_LOGS,
-    ICON_NETWORK, ICON_SERVER, ICON_TRASH, ICON_UPLOAD, icon,
+    ICON_ACTIVITY, ICON_BOX, ICON_CLOSE, ICON_CPU, ICON_DOWNLOAD, ICON_FILE, ICON_FOLDER,
+    ICON_LOGS, ICON_NETWORK, ICON_SERVER, ICON_TRASH, ICON_UPLOAD, icon,
 };
 use crate::workspace::{HyperShellWorkspace, LogFilter, OpsSubTab, SftpState, list_local_dir};
 use gpui::{
@@ -9,7 +9,48 @@ use gpui::{
 };
 use hypershell_core::{AppTheme, Locale, t};
 
-fn pill_button(id: impl Into<gpui::ElementId>, label: &str, theme: &AppTheme, active: bool) -> gpui::Stateful<Div> {
+fn format_size(bytes: u64) -> String {
+    if bytes < 1024 {
+        format!("{bytes} B")
+    } else if bytes < 1024 * 1024 {
+        format!("{:.1} KB", bytes as f64 / 1024.0)
+    } else if bytes < 1024 * 1024 * 1024 {
+        format!("{:.1} MB", bytes as f64 / (1024.0 * 1024.0))
+    } else {
+        format!("{:.2} GB", bytes as f64 / (1024.0 * 1024.0 * 1024.0))
+    }
+}
+
+fn progress_bar(percent: f32, theme: &AppTheme) -> Div {
+    let clamped = percent.clamp(0.0, 100.0);
+    let fill_color = if clamped >= 85.0 {
+        theme.danger
+    } else if clamped >= 60.0 {
+        theme.warning
+    } else {
+        theme.success
+    };
+    div()
+        .h(px(6.0))
+        .w_full()
+        .rounded(px(99.0))
+        .bg(rgb(theme.bg_hover))
+        .overflow_hidden()
+        .child(
+            div()
+                .h_full()
+                .w(gpui::relative(clamped / 100.0))
+                .rounded(px(99.0))
+                .bg(rgb(fill_color)),
+        )
+}
+
+fn pill_button(
+    id: impl Into<gpui::ElementId>,
+    label: &str,
+    theme: &AppTheme,
+    active: bool,
+) -> gpui::Stateful<Div> {
     div()
         .id(id)
         .px(px(10.0))
@@ -37,6 +78,8 @@ impl HyperShellWorkspace {
         locale: Locale,
         cx: &mut Context<Self>,
     ) -> Div {
+        let filter_query = sftp_state.filter_input.read(cx).value().to_ascii_lowercase();
+
         let mut host_pills = div().flex().items_center().gap(px(6.0));
         for (idx, host) in self.ssh_hosts.iter().enumerate() {
             let hid = host.id.clone();
@@ -60,6 +103,61 @@ impl HyperShellWorkspace {
             .and_then(|id| self.ssh_hosts.iter().find(|h| h.id == id))
             .cloned();
 
+        // Clickable Remote Path Breadcrumbs
+        let mut breadcrumbs = div().flex().items_center().gap(px(2.0)).text_xs().child(
+            div()
+                .id("sftp-crumb-root")
+                .px(px(5.0))
+                .py(px(1.0))
+                .rounded(px(4.0))
+                .cursor_pointer()
+                .text_color(rgb(theme.accent))
+                .hover(move |s| s.bg(rgb(theme.bg_hover)))
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |this, _ev, _window, cx| {
+                        if let Some(s) = this.sftp_state_mut(tab_id) {
+                            s.remote_dir = "/".into();
+                        }
+                        this.sftp_refresh_remote(tab_id, cx);
+                    }),
+                )
+                .child("/"),
+        );
+        let mut acc = String::new();
+        for (c_idx, part) in sftp_state
+            .remote_dir
+            .split('/')
+            .filter(|p| !p.is_empty())
+            .enumerate()
+        {
+            acc.push('/');
+            acc.push_str(part);
+            let target = acc.clone();
+            breadcrumbs = breadcrumbs
+                .child(div().text_color(rgb(theme.text_muted)).child("›"))
+                .child(
+                    div()
+                        .id(("sftp-crumb", c_idx))
+                        .px(px(5.0))
+                        .py(px(1.0))
+                        .rounded(px(4.0))
+                        .cursor_pointer()
+                        .text_color(rgb(theme.text_primary))
+                        .hover(move |s| s.bg(rgb(theme.bg_hover)))
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |this, _ev, _window, cx| {
+                                if let Some(s) = this.sftp_state_mut(tab_id) {
+                                    s.remote_dir = target.clone();
+                                }
+                                this.sftp_refresh_remote(tab_id, cx);
+                            }),
+                        )
+                        .child(part.to_string()),
+                );
+        }
+
         // Left pane: Local files (scrollable!)
         let mut local_rows = div()
             .id(("sftp-local-scroll", tab_id))
@@ -69,6 +167,7 @@ impl HyperShellWorkspace {
             .flex_col()
             .gap(px(2.0))
             .overflow_y_scroll();
+
         if let Some(parent) = sftp_state.local_dir.parent().map(|p| p.to_path_buf()) {
             local_rows = local_rows.child(
                 div()
@@ -95,7 +194,13 @@ impl HyperShellWorkspace {
                     .child(div().text_xs().text_color(rgb(theme.text_secondary)).child("..")),
             );
         }
+
         for (idx, entry) in sftp_state.local_entries.iter().enumerate() {
+            if !filter_query.is_empty()
+                && !entry.name.to_ascii_lowercase().contains(&filter_query)
+            {
+                continue;
+            }
             let path = entry.path.clone();
             let is_dir = entry.is_dir;
             let upload_path = entry.path.clone();
@@ -154,7 +259,7 @@ impl HyperShellWorkspace {
                                     .child(if is_dir {
                                         "DIR".into()
                                     } else {
-                                        format!("{} B", entry.size)
+                                        format_size(entry.size)
                                     }),
                             )
                             .when(!is_dir, |d| {
@@ -191,6 +296,7 @@ impl HyperShellWorkspace {
             .flex_col()
             .gap(px(2.0))
             .overflow_y_scroll();
+
         if sftp_state.remote_dir != "/" {
             let parent = sftp_state
                 .remote_dir
@@ -222,7 +328,13 @@ impl HyperShellWorkspace {
                     .child(div().text_xs().text_color(rgb(theme.text_secondary)).child("..")),
             );
         }
+
         for (idx, entry) in sftp_state.remote_entries.iter().enumerate() {
+            if !filter_query.is_empty()
+                && !entry.name.to_ascii_lowercase().contains(&filter_query)
+            {
+                continue;
+            }
             let rpath = entry.path.clone();
             let dl_path = entry.path.clone();
             let del_path = entry.path.clone();
@@ -248,6 +360,8 @@ impl HyperShellWorkspace {
                                     s.remote_dir = rpath.clone();
                                 }
                                 this.sftp_refresh_remote(tab_id, cx);
+                            } else {
+                                this.sftp_preview_remote_file(tab_id, rpath.clone(), cx);
                             }
                         }),
                     )
@@ -282,7 +396,7 @@ impl HyperShellWorkspace {
                                     .child(if is_dir {
                                         "DIR".into()
                                     } else {
-                                        format!("{} B", entry.size)
+                                        format_size(entry.size)
                                     }),
                             )
                             .when(!is_dir, |d| {
@@ -331,14 +445,14 @@ impl HyperShellWorkspace {
             );
         }
 
-        div()
+        let mut panel = div()
             .flex_1()
             .min_h_0()
             .w_full()
             .flex()
             .flex_col()
             .p(px(14.0))
-            .gap(px(10.0))
+            .gap(px(8.0))
             .bg(rgb(theme.bg_canvas))
             .child(
                 div()
@@ -367,13 +481,18 @@ impl HyperShellWorkspace {
                             .when(open_term_host.is_some(), |d| {
                                 let host_clone = open_term_host.clone().unwrap();
                                 d.child(
-                                    pill_button("sftp-open-term", t(locale, "Terminal"), theme, false)
-                                        .on_mouse_down(
-                                            MouseButton::Left,
-                                            cx.listener(move |this, _ev, window, cx| {
-                                                this.open_ssh_tab(host_clone.clone(), window, cx);
-                                            }),
-                                        ),
+                                    pill_button(
+                                        "sftp-open-term",
+                                        t(locale, "Terminal"),
+                                        theme,
+                                        false,
+                                    )
+                                    .on_mouse_down(
+                                        MouseButton::Left,
+                                        cx.listener(move |this, _ev, window, cx| {
+                                            this.open_ssh_tab(host_clone.clone(), window, cx);
+                                        }),
+                                    ),
                                 )
                             })
                             .child(
@@ -392,9 +511,34 @@ impl HyperShellWorkspace {
             )
             .child(
                 div()
-                    .text_xs()
-                    .text_color(rgb(theme.text_muted))
-                    .child(sftp_state.status.clone()),
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(10.0))
+                    .child(div().w(px(220.0)).child(sftp_state.filter_input.clone()))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(6.0))
+                            .child(div().w(px(160.0)).child(sftp_state.mkdir_input.clone()))
+                            .child(
+                                pill_button("sftp-mkdir-btn", "新建目录", theme, false)
+                                    .on_mouse_down(
+                                        MouseButton::Left,
+                                        cx.listener(move |this, _ev, _window, cx| {
+                                            this.sftp_mkdir_remote(tab_id, cx);
+                                        }),
+                                    ),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .text_xs()
+                            .text_color(rgb(theme.text_muted))
+                            .child(sftp_state.status.clone()),
+                    ),
             )
             .child(
                 div()
@@ -444,18 +588,78 @@ impl HyperShellWorkspace {
                             .gap(px(6.0))
                             .child(
                                 div()
-                                    .text_xs()
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(rgb(theme.text_secondary))
-                                    .child(format!(
-                                        "{}: {}",
-                                        t(locale, "Remote Files"),
-                                        sftp_state.remote_dir
-                                    )),
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(6.0))
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .text_color(rgb(theme.text_secondary))
+                                            .child(format!("{}:", t(locale, "Remote Files"))),
+                                    )
+                                    .child(breadcrumbs),
                             )
                             .child(remote_rows),
                     ),
-            )
+            );
+
+        if let Some((ref path, ref content)) = sftp_state.preview_file {
+            panel = panel.child(
+                div()
+                    .h(px(190.0))
+                    .w_full()
+                    .p(px(10.0))
+                    .rounded(px(8.0))
+                    .bg(rgb(theme.bg_surface))
+                    .border_1()
+                    .border_color(rgb(theme.accent))
+                    .flex()
+                    .flex_col()
+                    .gap(px(6.0))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(rgb(theme.accent))
+                                    .child(format!("文件预览: {path}")),
+                            )
+                            .child(
+                                div()
+                                    .id("sftp-close-preview")
+                                    .p(px(3.0))
+                                    .cursor_pointer()
+                                    .on_mouse_down(
+                                        MouseButton::Left,
+                                        cx.listener(move |this, _ev, _window, cx| {
+                                            if let Some(s) = this.sftp_state_mut(tab_id) {
+                                                s.preview_file = None;
+                                            }
+                                            cx.notify();
+                                        }),
+                                    )
+                                    .child(icon(ICON_CLOSE, 13.0, theme.text_muted)),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .id(("sftp-preview-scroll", tab_id))
+                            .flex_1()
+                            .min_h_0()
+                            .overflow_y_scroll()
+                            .text_size(px(11.0))
+                            .text_color(rgb(theme.text_primary))
+                            .child(content.clone()),
+                    ),
+            );
+        }
+
+        panel
     }
 
     pub(crate) fn render_monitor_panel(
@@ -488,11 +692,19 @@ impl HyperShellWorkspace {
             );
         }
 
-        let mut cards = div().flex_1().flex().flex_col().gap(px(10.0));
+        let mut cards = div()
+            .id("monitor-cards-scroll")
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .gap(px(10.0))
+            .overflow_y_scroll();
+
         if self.monitor_state.snapshots.is_empty() {
             cards = cards.child(
                 div()
-                    .p(px(24.0))
+                    .p(px(28.0))
                     .rounded(px(8.0))
                     .border_1()
                     .border_color(rgb(theme.border))
@@ -507,14 +719,14 @@ impl HyperShellWorkspace {
         } else {
             for snap in &self.monitor_state.snapshots {
                 let mut card = div()
-                    .p(px(12.0))
+                    .p(px(14.0))
                     .rounded(px(8.0))
                     .border_1()
                     .border_color(rgb(theme.border))
                     .bg(rgb(theme.bg_surface))
                     .flex()
                     .flex_col()
-                    .gap(px(8.0))
+                    .gap(px(10.0))
                     .child(
                         div()
                             .flex()
@@ -541,7 +753,12 @@ impl HyperShellWorkspace {
                                     .child(
                                         snap.metrics
                                             .as_ref()
-                                            .map(|m| format!("Load: {}  |  Up: {}", m.load_avg, m.uptime))
+                                            .map(|m| {
+                                                format!(
+                                                    "Load: {}  |  Up: {}",
+                                                    m.load_avg, m.uptime
+                                                )
+                                            })
                                             .unwrap_or_else(|| "Offline".into()),
                                     ),
                             ),
@@ -557,21 +774,37 @@ impl HyperShellWorkspace {
                         div()
                             .flex()
                             .items_center()
-                            .gap(px(16.0))
+                            .gap(px(18.0))
                             .text_xs()
                             .child(
                                 div()
                                     .flex_1()
-                                    .child(format!("CPU: {:.1}%", m.cpu_percent)),
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(4.0))
+                                    .child(format!("CPU: {:.1}%", m.cpu_percent))
+                                    .child(progress_bar(m.cpu_percent, theme)),
                             )
-                            .child(div().flex_1().child(format!(
-                                "MEM: {} / {} MB ({:.0}%)",
-                                m.mem_used_mb, m.mem_total_mb, mem_pct
-                            )))
                             .child(
                                 div()
                                     .flex_1()
-                                    .child(format!("DISK (/): {:.0}%", m.disk_percent)),
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(4.0))
+                                    .child(format!(
+                                        "内存: {} / {} MB ({:.0}%)",
+                                        m.mem_used_mb, m.mem_total_mb, mem_pct
+                                    ))
+                                    .child(progress_bar(mem_pct, theme)),
+                            )
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(4.0))
+                                    .child(format!("磁盘 (/): {:.0}%", m.disk_percent))
+                                    .child(progress_bar(m.disk_percent, theme)),
                             ),
                     );
                 } else if let Some(ref err) = snap.error {
@@ -612,6 +845,26 @@ impl HyperShellWorkspace {
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(rgb(theme.text_primary))
                                     .child(t(locale, "Host Monitor")),
+                            )
+                            .child(
+                                div()
+                                    .px(px(6.0))
+                                    .py(px(2.0))
+                                    .rounded(px(99.0))
+                                    .bg(rgb(theme.bg_surface))
+                                    .border_1()
+                                    .border_color(rgb(theme.border))
+                                    .text_size(px(10.0))
+                                    .text_color(rgb(if self.monitor_state.paused {
+                                        theme.warning
+                                    } else {
+                                        theme.success
+                                    }))
+                                    .child(if self.monitor_state.paused {
+                                        "● 已暂停"
+                                    } else {
+                                        "● 实时监控"
+                                    }),
                             ),
                     )
                     .child(
@@ -619,6 +872,70 @@ impl HyperShellWorkspace {
                             .flex()
                             .items_center()
                             .gap(px(6.0))
+                            .child(
+                                pill_button(
+                                    "mon-int-2",
+                                    "2秒",
+                                    theme,
+                                    self.monitor_state.interval_secs == 2,
+                                )
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(|this, _ev, _window, cx| {
+                                        this.monitor_state.interval_secs = 2;
+                                        cx.notify();
+                                    }),
+                                ),
+                            )
+                            .child(
+                                pill_button(
+                                    "mon-int-5",
+                                    "5秒",
+                                    theme,
+                                    self.monitor_state.interval_secs == 5,
+                                )
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(|this, _ev, _window, cx| {
+                                        this.monitor_state.interval_secs = 5;
+                                        cx.notify();
+                                    }),
+                                ),
+                            )
+                            .child(
+                                pill_button(
+                                    "mon-int-10",
+                                    "10秒",
+                                    theme,
+                                    self.monitor_state.interval_secs == 10,
+                                )
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(|this, _ev, _window, cx| {
+                                        this.monitor_state.interval_secs = 10;
+                                        cx.notify();
+                                    }),
+                                ),
+                            )
+                            .child(
+                                pill_button(
+                                    "mon-pause",
+                                    if self.monitor_state.paused {
+                                        "继续"
+                                    } else {
+                                        "暂停"
+                                    },
+                                    theme,
+                                    self.monitor_state.paused,
+                                )
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(|this, _ev, _window, cx| {
+                                        this.monitor_state.paused = !this.monitor_state.paused;
+                                        cx.notify();
+                                    }),
+                                ),
+                            )
                             .child(
                                 pill_button("mon-refresh", t(locale, "Refresh"), theme, true)
                                     .on_mouse_down(
@@ -640,6 +957,8 @@ impl HyperShellWorkspace {
         locale: Locale,
         cx: &mut Context<Self>,
     ) -> Div {
+        let query = self.ops_state.filter_input.read(cx).value().to_ascii_lowercase();
+
         let mut host_pills = div().flex().items_center().gap(px(6.0));
         for (idx, host) in self.ssh_hosts.iter().enumerate() {
             let hid = host.id.clone();
@@ -721,6 +1040,7 @@ impl HyperShellWorkspace {
             );
 
         let mut content = div()
+            .id("ops-table-scroll")
             .flex_1()
             .min_h_0()
             .p(px(10.0))
@@ -731,102 +1051,141 @@ impl HyperShellWorkspace {
             .flex()
             .flex_col()
             .gap(px(4.0))
-            .overflow_hidden();
+            .overflow_y_scroll();
 
         match self.ops_state.sub_tab {
             OpsSubTab::Processes => {
-                if let Some(ref detail) = self.ops_state.selected_pid_detail {
-                    content = content.child(
-                        div()
-                            .px(px(8.0))
-                            .py(px(5.0))
-                            .rounded(px(4.0))
-                            .bg(rgb(theme.bg_active))
-                            .text_xs()
-                            .text_color(rgb(theme.accent))
-                            .child(detail.clone()),
-                    );
-                }
-                for (idx, p) in self.ops_state.processes.iter().take(28).enumerate() {
+                // Table header
+                content = content.child(
+                    div()
+                        .px(px(8.0))
+                        .py(px(5.0))
+                        .border_b_1()
+                        .border_color(rgb(theme.border))
+                        .flex()
+                        .items_center()
+                        .gap(px(10.0))
+                        .text_size(px(11.0))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(rgb(theme.text_muted))
+                        .child(div().w(px(62.0)).child("PID"))
+                        .child(div().w(px(72.0)).child("用户"))
+                        .child(div().w(px(52.0)).child("CPU %"))
+                        .child(div().w(px(52.0)).child("内存 %"))
+                        .child(div().w(px(82.0)).child("运行时长"))
+                        .child(div().flex_1().child("命令")),
+                );
+
+                for (idx, p) in self.ops_state.processes.iter().enumerate() {
+                    if !query.is_empty()
+                        && !p.pid.to_string().contains(&query)
+                        && !p.user.to_ascii_lowercase().contains(&query)
+                        && !p.command.to_ascii_lowercase().contains(&query)
+                    {
+                        continue;
+                    }
                     let pid = p.pid;
+                    let selected = self.ops_state.selected_pid == Some(pid);
                     content = content.child(
                         div()
                             .id(("proc-row", idx))
                             .px(px(8.0))
-                            .py(px(4.0))
+                            .py(px(5.0))
                             .rounded(px(4.0))
+                            .bg(if selected {
+                                rgb(theme.bg_active)
+                            } else {
+                                rgb(theme.bg_surface)
+                            })
                             .flex()
                             .items_center()
-                            .justify_between()
-                            .gap(px(8.0))
+                            .gap(px(10.0))
                             .text_xs()
+                            .cursor_pointer()
                             .hover(move |s| s.bg(rgb(theme.bg_hover)))
                             .on_mouse_down(
                                 MouseButton::Left,
                                 cx.listener(move |this, _ev, _window, cx| {
+                                    this.ops_state.selected_pid = Some(pid);
                                     this.ops_inspect_pid(pid, cx);
                                 }),
                             )
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .gap(px(10.0))
-                                    .min_w_0()
-                                    .flex_1()
-                                    .child(div().w(px(56.0)).text_color(rgb(theme.accent)).child(p.pid.to_string()))
-                                    .child(div().w(px(64.0)).text_color(rgb(theme.text_secondary)).child(p.user.clone()))
-                                    .child(div().w(px(46.0)).child(format!("{}%", p.cpu)))
-                                    .child(div().w(px(46.0)).child(format!("{}%", p.mem)))
-                                    .child(div().flex_1().text_color(rgb(theme.text_primary)).child(p.command.clone())),
-                            )
-                            .child(
-                                div()
-                                    .id(("kill-proc", idx))
-                                    .px(px(6.0))
-                                    .py(px(2.0))
-                                    .rounded(px(4.0))
-                                    .border_1()
-                                    .border_color(rgb(theme.danger))
-                                    .text_size(px(10.0))
-                                    .text_color(rgb(theme.danger))
-                                    .cursor_pointer()
-                                    .on_mouse_down(
-                                        MouseButton::Left,
-                                        cx.listener(move |this, _ev, _window, cx| {
-                                            cx.stop_propagation();
-                                            this.ops_kill_pid(pid, false, cx);
-                                        }),
-                                    )
-                                    .child("TERM"),
-                            ),
+                            .child(div().w(px(62.0)).text_color(rgb(theme.accent)).child(p.pid.to_string()))
+                            .child(div().w(px(72.0)).text_color(rgb(theme.text_secondary)).child(p.user.clone()))
+                            .child(div().w(px(52.0)).child(format!("{}%", p.cpu)))
+                            .child(div().w(px(52.0)).child(format!("{}%", p.mem)))
+                            .child(div().w(px(82.0)).text_color(rgb(theme.text_muted)).child(p.elapsed.clone()))
+                            .child(div().flex_1().text_color(rgb(theme.text_primary)).child(p.command.clone())),
                     );
                 }
             }
             OpsSubTab::Ports => {
-                for (idx, port) in self.ops_state.ports.iter().take(28).enumerate() {
+                content = content.child(
+                    div()
+                        .px(px(8.0))
+                        .py(px(5.0))
+                        .border_b_1()
+                        .border_color(rgb(theme.border))
+                        .flex()
+                        .items_center()
+                        .gap(px(10.0))
+                        .text_size(px(11.0))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(rgb(theme.text_muted))
+                        .child(div().w(px(48.0)).child("协议"))
+                        .child(div().w(px(140.0)).child("监听地址"))
+                        .child(div().w(px(64.0)).child("端口"))
+                        .child(div().w(px(130.0)).child("占用程序"))
+                        .child(div().w(px(84.0)).child("PID"))
+                        .child(div().flex_1().child("状态")),
+                );
+                for (idx, port) in self.ops_state.ports.iter().enumerate() {
+                    if !query.is_empty()
+                        && !port.port.contains(&query)
+                        && !port.program.to_ascii_lowercase().contains(&query)
+                        && !port.pid.contains(&query)
+                    {
+                        continue;
+                    }
+                    let pid_num = port.pid.parse::<u32>().ok();
                     content = content.child(
                         div()
                             .id(("port-row", idx))
                             .px(px(8.0))
-                            .py(px(4.0))
+                            .py(px(5.0))
                             .rounded(px(4.0))
                             .flex()
                             .items_center()
                             .gap(px(10.0))
                             .text_xs()
+                            .cursor_pointer()
                             .hover(move |s| s.bg(rgb(theme.bg_hover)))
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(move |this, _ev, _window, cx| {
+                                    if let Some(pid) = pid_num {
+                                        this.ops_state.selected_pid = Some(pid);
+                                        this.ops_inspect_pid(pid, cx);
+                                    }
+                                }),
+                            )
                             .child(div().w(px(48.0)).text_color(rgb(theme.accent)).child(port.proto.clone()))
-                            .child(div().w(px(130.0)).child(port.local_addr.clone()))
+                            .child(div().w(px(140.0)).child(port.local_addr.clone()))
                             .child(div().w(px(64.0)).font_weight(FontWeight::SEMIBOLD).child(port.port.clone()))
-                            .child(div().w(px(120.0)).text_color(rgb(theme.text_primary)).child(port.program.clone()))
-                            .child(div().w(px(80.0)).text_color(rgb(theme.text_muted)).child(format!("PID {}", port.pid)))
-                            .child(div().text_color(rgb(theme.success)).child(port.state.clone())),
+                            .child(div().w(px(130.0)).text_color(rgb(theme.text_primary)).child(port.program.clone()))
+                            .child(div().w(px(84.0)).text_color(rgb(theme.text_muted)).child(port.pid.clone()))
+                            .child(div().flex_1().text_color(rgb(theme.success)).child(port.state.clone())),
                     );
                 }
             }
             OpsSubTab::Docker => {
-                for (idx, c) in self.ops_state.containers.iter().take(24).enumerate() {
+                for (idx, c) in self.ops_state.containers.iter().enumerate() {
+                    if !query.is_empty()
+                        && !c.name.to_ascii_lowercase().contains(&query)
+                        && !c.image.to_ascii_lowercase().contains(&query)
+                    {
+                        continue;
+                    }
                     let cid_start = c.id.clone();
                     let cid_stop = c.id.clone();
                     let cid_restart = c.id.clone();
@@ -848,7 +1207,11 @@ impl HyperShellWorkspace {
                                     .flex()
                                     .items_center()
                                     .gap(px(10.0))
-                                    .child(icon(ICON_BOX, 13.0, if running { theme.success } else { theme.text_muted }))
+                                    .child(icon(
+                                        ICON_BOX,
+                                        13.0,
+                                        if running { theme.success } else { theme.text_muted },
+                                    ))
                                     .child(div().font_weight(FontWeight::SEMIBOLD).child(c.name.clone()))
                                     .child(div().text_color(rgb(theme.text_secondary)).child(c.image.clone()))
                                     .child(div().text_color(rgb(theme.text_muted)).child(c.status.clone())),
@@ -903,7 +1266,7 @@ impl HyperShellWorkspace {
                                 .child("SSH Local Port Forwarding (russh direct-tcpip)"),
                         )
                         .child(
-                            pill_button("add-tunnel-btn", "+ Add Tunnel", theme, true).on_mouse_down(
+                            pill_button("add-tunnel-btn", "+ 新增隧道", theme, true).on_mouse_down(
                                 MouseButton::Left,
                                 cx.listener(|this, _ev, _window, cx| {
                                     this.create_sample_tunnel(cx);
@@ -931,7 +1294,11 @@ impl HyperShellWorkspace {
                                     .flex()
                                     .items_center()
                                     .gap(px(8.0))
-                                    .child(icon(ICON_NETWORK, 13.0, if active { theme.success } else { theme.text_muted }))
+                                    .child(icon(
+                                        ICON_NETWORK,
+                                        13.0,
+                                        if active { theme.success } else { theme.text_muted },
+                                    ))
                                     .child(div().font_weight(FontWeight::SEMIBOLD).child(tun.name.clone()))
                                     .child(div().text_color(rgb(theme.text_secondary)).child(format!(
                                         "{}:{} -> {}:{}",
@@ -978,14 +1345,14 @@ impl HyperShellWorkspace {
             }
         }
 
-        div()
+        let mut panel = div()
             .flex_1()
             .min_h_0()
             .w_full()
             .flex()
             .flex_col()
             .p(px(14.0))
-            .gap(px(10.0))
+            .gap(px(8.0))
             .bg(rgb(theme.bg_canvas))
             .child(
                 div()
@@ -1022,7 +1389,9 @@ impl HyperShellWorkspace {
                     .flex()
                     .items_center()
                     .justify_between()
+                    .gap(px(10.0))
                     .child(sub_tabs)
+                    .child(div().w(px(260.0)).child(self.ops_state.filter_input.clone()))
                     .child(
                         div()
                             .text_xs()
@@ -1030,7 +1399,73 @@ impl HyperShellWorkspace {
                             .child(self.ops_state.status.clone()),
                     ),
             )
-            .child(content)
+            .child(content);
+
+        // Electron-style bottom selected PID detail + action bar
+        if let Some(pid) = self.ops_state.selected_pid {
+            panel = panel.child(
+                div()
+                    .px(px(12.0))
+                    .py(px(8.0))
+                    .rounded(px(6.0))
+                    .bg(rgb(theme.bg_surface))
+                    .border_1()
+                    .border_color(rgb(theme.border))
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(10.0))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .text_xs()
+                            .text_color(rgb(theme.accent))
+                            .child(
+                                self.ops_state
+                                    .selected_pid_detail
+                                    .clone()
+                                    .unwrap_or_else(|| format!("已选 PID: {pid}")),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(6.0))
+                            .child(
+                                pill_button("ops-term-sel", "终止 (TERM)", theme, false)
+                                    .on_mouse_down(
+                                        MouseButton::Left,
+                                        cx.listener(move |this, _ev, _window, cx| {
+                                            this.ops_kill_pid(pid, false, cx);
+                                        }),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .id("ops-kill-sel")
+                                    .px(px(10.0))
+                                    .py(px(4.0))
+                                    .rounded(px(5.0))
+                                    .border_1()
+                                    .border_color(rgb(theme.danger))
+                                    .text_xs()
+                                    .text_color(rgb(theme.danger))
+                                    .cursor_pointer()
+                                    .on_mouse_down(
+                                        MouseButton::Left,
+                                        cx.listener(move |this, _ev, _window, cx| {
+                                            this.ops_kill_pid(pid, true, cx);
+                                        }),
+                                    )
+                                    .child("强制结束 (KILL)"),
+                            ),
+                    ),
+            );
+        }
+
+        panel
     }
 
     pub(crate) fn render_logs_panel(
@@ -1048,10 +1483,10 @@ impl HyperShellWorkspace {
                 LogFilter::Ssh => log.source == "ssh" || log.source == "sftp",
                 LogFilter::Error => log.level == "ERROR" || log.level == "WARN",
             })
-            .take(40)
             .collect();
 
         let mut rows = div()
+            .id("logs-table-scroll")
             .flex_1()
             .min_h_0()
             .p(px(10.0))
@@ -1062,7 +1497,7 @@ impl HyperShellWorkspace {
             .flex()
             .flex_col()
             .gap(px(4.0))
-            .overflow_hidden();
+            .overflow_y_scroll();
 
         for log in filtered {
             let level_color = match log.level.as_str() {

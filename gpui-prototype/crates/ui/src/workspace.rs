@@ -6,8 +6,9 @@ use crate::icons::{
 };
 use crate::text_input::TextInput;
 use gpui::{
-    AppContext, Context, Entity, FontWeight, InteractiveElement, IntoElement, MouseButton,
-    ParentElement, Render, SharedString, Styled, Window, WindowControlArea, div, px, rgb,
+    AppContext, Context, Entity, FontWeight, InteractiveElement, IntoElement, KeyDownEvent,
+    MouseButton, ParentElement, Render, SharedString, Styled, Window, WindowControlArea, div, px,
+    rgb,
 };
 use hypershell_core::{
     AppSettings, Locale, SshHostEntry, SystemLogEntry, ThemeVariant, TunnelProfile, all_themes, t,
@@ -18,8 +19,9 @@ use hypershell_plugins::{PluginDescriptor, list_all_plugins, run_external_plugin
 use hypershell_ssh::{
     DockerContainer, HostMetrics, RemoteFileEntry, RemotePort, RemoteProcess, TunnelHandle,
     docker_action, fetch_docker_containers, fetch_host_metrics, fetch_ports, fetch_process_cwd,
-    fetch_processes, kill_remote_process, sftp_download_file, sftp_list_dir, sftp_remove,
-    sftp_upload_file, spawn_ssh_session, start_local_tunnel,
+    fetch_processes, kill_remote_process, sftp_download_file, sftp_list_dir, sftp_mkdir,
+    sftp_read_file, sftp_remove, sftp_upload_file, spawn_ssh_session,
+    start_local_tunnel,
 };
 use hypershell_storage::Storage;
 use hypershell_terminal::{
@@ -62,6 +64,9 @@ pub(crate) struct SftpState {
     pub local_entries: Vec<LocalFileEntry>,
     pub remote_dir: String,
     pub remote_entries: Vec<RemoteFileEntry>,
+    pub filter_input: Entity<TextInput>,
+    pub mkdir_input: Entity<TextInput>,
+    pub preview_file: Option<(String, String)>,
     pub status: String,
 }
 
@@ -76,6 +81,8 @@ pub(crate) struct MonitorHostSnapshot {
 pub(crate) struct MonitorState {
     pub watched_host_ids: Vec<String>,
     pub snapshots: Vec<MonitorHostSnapshot>,
+    pub interval_secs: u64,
+    pub paused: bool,
     pub status: String,
 }
 
@@ -91,7 +98,9 @@ pub(crate) enum OpsSubTab {
 pub(crate) struct OpsState {
     pub host_id: Option<String>,
     pub sub_tab: OpsSubTab,
+    pub filter_input: Entity<TextInput>,
     pub processes: Vec<RemoteProcess>,
+    pub selected_pid: Option<u32>,
     pub selected_pid_detail: Option<String>,
     pub ports: Vec<RemotePort>,
     pub containers: Vec<DockerContainer>,
@@ -114,6 +123,7 @@ pub(crate) struct WorkspaceTab {
     pub title: SharedString,
     pub kind: SessionKind,
     pub icon_path: &'static str,
+    pub accent_override: Option<u32>,
     pub body: TabBody,
 }
 
@@ -239,6 +249,7 @@ impl HyperShellWorkspace {
 
         let logs = storage.list_logs(200).unwrap_or_default();
         let first_host_id = ssh_hosts.first().map(|h| h.id.clone());
+        let ops_filter_input = cx.new(|cx| TextInput::new("筛选 PID、用户、端口、程序或命令...", cx));
         let ready = t(settings.locale, "Ready");
         let is_sftp_only = matches!(mode, LaunchMode::SftpOnly { .. });
 
@@ -264,19 +275,25 @@ impl HyperShellWorkspace {
             monitor_state: MonitorState {
                 watched_host_ids: Vec::new(),
                 snapshots: Vec::new(),
-                status: "Add a host to monitor live CPU / Memory / Disk metrics".into(),
+                interval_secs: 5,
+                paused: false,
+                status: "点击上方主机标签添加要实时监控的主机".into(),
             },
             ops_state: OpsState {
                 host_id: first_host_id,
                 sub_tab: OpsSubTab::Processes,
+                filter_input: ops_filter_input,
                 processes: Vec::new(),
+                selected_pid: None,
                 selected_pid_detail: None,
                 ports: Vec::new(),
                 containers: Vec::new(),
-                status: "Select a host and click Refresh".into(),
+                status: "选择主机后点击刷新".into(),
             },
             modal: ActiveModal::None,
         };
+
+        workspace.start_monitor_timer(cx);
 
         match mode {
             LaunchMode::SftpOnly { host } => {
@@ -348,6 +365,7 @@ impl HyperShellWorkspace {
                     title: profile.label.clone().into(),
                     kind: SessionKind::Local,
                     icon_path: shell_icon(&profile.id),
+                    accent_override: None,
                     body: TabBody::Terminal {
                         view,
                         child: Some(streams.child),
@@ -394,11 +412,13 @@ impl HyperShellWorkspace {
         });
         view.read(cx).focus_handle().focus(window);
 
+        let host_accent = parse_hex_color(&host.color, 0x059669);
         self.tabs.push(WorkspaceTab {
             id: tab_id,
             title: format!("{}@{}", host.username, host.name).into(),
             kind: SessionKind::Ssh,
             icon_path: ICON_SERVER,
+            accent_override: Some(host_accent),
             body: TabBody::Terminal { view, child: None },
         });
         self.active_tab_id = Some(tab_id);
@@ -427,12 +447,22 @@ impl HyperShellWorkspace {
         let tab_id = self.next_tab_id;
         self.next_tab_id += 1;
 
+        let filter_input = cx.new(|cx| TextInput::new("搜索文件名...", cx));
+        let mkdir_input = cx.new(|cx| TextInput::new("新目录名...", cx));
+        let host_accent = resolved_host
+            .as_deref()
+            .and_then(|id| self.ssh_hosts.iter().find(|h| h.id == id))
+            .map(|h| parse_hex_color(&h.color, 0x0284c7));
+
         let state = SftpState {
             host_id: resolved_host.clone(),
             local_dir: home_dir,
             local_entries,
             remote_dir: "/".to_string(),
             remote_entries: Vec::new(),
+            filter_input,
+            mkdir_input,
+            preview_file: None,
             status: "Select a host and click Refresh".into(),
         };
 
@@ -441,6 +471,7 @@ impl HyperShellWorkspace {
             title: host_label.into(),
             kind: SessionKind::Sftp,
             icon_path: ICON_FOLDER,
+            accent_override: host_accent,
             body: TabBody::Sftp(state),
         });
         self.active_tab_id = Some(tab_id);
@@ -536,6 +567,7 @@ impl HyperShellWorkspace {
             title: t(self.settings.locale, title).into(),
             kind,
             icon_path,
+            accent_override: None,
             body,
         });
         self.active_tab_id = Some(tab_id);
@@ -1043,6 +1075,181 @@ impl HyperShellWorkspace {
             });
         })
         .detach();
+    }
+
+    pub(crate) fn sftp_mkdir_remote(&mut self, tab_id: usize, cx: &mut Context<Self>) {
+        let Some((Some(host_id), remote_dir, new_name)) =
+            self.tabs.iter().find(|t| t.id == tab_id).and_then(|t| match &t.body {
+                TabBody::Sftp(s) => Some((
+                    s.host_id.clone(),
+                    s.remote_dir.clone(),
+                    s.mkdir_input.read(cx).value().trim().to_string(),
+                )),
+                _ => None,
+            })
+        else {
+            return;
+        };
+        if new_name.is_empty() {
+            return;
+        }
+        let Some(host) = self.ssh_hosts.iter().find(|h| h.id == host_id).cloned() else {
+            return;
+        };
+        let base = remote_dir.trim_end_matches('/');
+        let target = if base.is_empty() {
+            format!("/{new_name}")
+        } else {
+            format!("{base}/{new_name}")
+        };
+        if let Some(s) = self.sftp_state_mut(tab_id) {
+            s.mkdir_input.update(cx, |inp, cx| inp.set_value("", cx));
+            s.status = format!("Creating folder {target}...");
+        }
+        cx.notify();
+
+        let target_msg = target.clone();
+        cx.spawn(async move |this, cx| {
+            let res = cx
+                .background_executor()
+                .spawn(async move { sftp_mkdir(&host, &target) })
+                .await;
+            let _ = this.update(cx, |this, cx| match res {
+                Ok(()) => {
+                    if let Some(s) = this.sftp_state_mut(tab_id) {
+                        s.status = format!("Created folder {target_msg}");
+                    }
+                    this.sftp_refresh_remote(tab_id, cx);
+                }
+                Err(e) => {
+                    if let Some(s) = this.sftp_state_mut(tab_id) {
+                        s.status = format!("mkdir failed: {e:#}");
+                    }
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    pub(crate) fn sftp_preview_remote_file(
+        &mut self,
+        tab_id: usize,
+        remote_path: String,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(Some(host_id)) = self.sftp_state_mut(tab_id).map(|s| s.host_id.clone()) else {
+            return;
+        };
+        let Some(host) = self.ssh_hosts.iter().find(|h| h.id == host_id).cloned() else {
+            return;
+        };
+        if let Some(s) = self.sftp_state_mut(tab_id) {
+            s.status = format!("Reading {remote_path}...");
+        }
+        cx.notify();
+
+        let path_label = remote_path.clone();
+        cx.spawn(async move |this, cx| {
+            let res = cx
+                .background_executor()
+                .spawn(async move { sftp_read_file(&host, &remote_path) })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                match res {
+                    Ok(bytes) => {
+                        let truncated = if bytes.len() > 65536 {
+                            format!(
+                                "{}\n\n... [truncated, {} bytes total]",
+                                String::from_utf8_lossy(&bytes[..65536]),
+                                bytes.len()
+                            )
+                        } else {
+                            String::from_utf8_lossy(&bytes).into_owned()
+                        };
+                        if let Some(s) = this.sftp_state_mut(tab_id) {
+                            s.status = format!("Previewing {path_label} ({} B)", bytes.len());
+                            s.preview_file = Some((path_label, truncated));
+                        }
+                    }
+                    Err(e) => {
+                        if let Some(s) = this.sftp_state_mut(tab_id) {
+                            s.status = format!("Read failed: {e:#}");
+                        }
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub(crate) fn start_monitor_timer(&self, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            loop {
+                let (interval, should_poll) = this
+                    .read_with(cx, |this, _cx| {
+                        let has_monitor_tab = this.tabs.iter().any(|t| t.kind == SessionKind::Monitor);
+                        (
+                            this.monitor_state.interval_secs.max(2),
+                            has_monitor_tab
+                                && !this.monitor_state.paused
+                                && !this.monitor_state.watched_host_ids.is_empty(),
+                        )
+                    })
+                    .unwrap_or((5, false));
+
+                cx.background_executor()
+                    .timer(std::time::Duration::from_secs(interval))
+                    .await;
+
+                if should_poll {
+                    let ok = this.update(cx, |this, cx| {
+                        if !this.monitor_state.paused
+                            && !this.monitor_state.watched_host_ids.is_empty()
+                        {
+                            this.monitor_refresh_all(cx);
+                        }
+                    });
+                    if ok.is_err() {
+                        break;
+                    }
+                }
+            }
+        })
+        .detach();
+    }
+
+    pub(crate) fn on_global_key_down(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let ks = &event.keystroke;
+        if ks.key == "escape" && !matches!(self.modal, ActiveModal::None) {
+            self.modal = ActiveModal::None;
+            cx.notify();
+            return;
+        }
+        if ks.modifiers.control && ks.modifiers.shift && ks.key.eq_ignore_ascii_case("p") {
+            let input = cx.new(|cx| TextInput::new("搜索本地终端、SSH 主机...", cx));
+            input.read(cx).focus_handle().focus(window);
+            self.modal = ActiveModal::QuickSearch(input);
+            cx.notify();
+            return;
+        }
+        if ks.modifiers.control && !ks.modifiers.shift && ks.key.eq_ignore_ascii_case("t") {
+            if let Some(shell) = self.local_shells.first().cloned() {
+                self.open_local_tab(shell, false, window, cx);
+            }
+            return;
+        }
+        if ks.modifiers.control && !ks.modifiers.shift && ks.key.eq_ignore_ascii_case("w") {
+            if let Some(tab_id) = self.active_tab_id {
+                self.close_tab(tab_id, window, cx);
+            }
+        }
     }
 
     pub(crate) fn monitor_refresh_all(&mut self, cx: &mut Context<Self>) {
@@ -2103,8 +2310,9 @@ impl Render for HyperShellWorkspace {
             let tab_id = tab.id;
             let is_active = self.active_tab_id == Some(tab_id);
             let is_split = self.split_tab_id == Some(tab_id);
+            let tab_accent = tab.accent_override.unwrap_or(theme.accent);
             let icon_color = if is_active {
-                theme.accent
+                tab_accent
             } else {
                 theme.text_muted
             };
@@ -2127,7 +2335,7 @@ impl Render for HyperShellWorkspace {
                     })
                     .border_t_2()
                     .border_color(if is_active {
-                        rgb(theme.accent)
+                        rgb(tab_accent)
                     } else {
                         rgb(theme.bg_sidebar)
                     })
@@ -2154,7 +2362,7 @@ impl Render for HyperShellWorkspace {
                                 FontWeight::NORMAL
                             })
                             .text_color(if is_active {
-                                rgb(theme.text_primary)
+                                rgb(tab.accent_override.unwrap_or(theme.text_primary))
                             } else {
                                 rgb(theme.text_secondary)
                             })
@@ -2429,6 +2637,7 @@ impl Render for HyperShellWorkspace {
             .flex_col()
             .bg(rgb(theme.bg_canvas))
             .text_color(rgb(theme.text_primary))
+            .on_key_down(cx.listener(Self::on_global_key_down))
             .child(title_bar)
             .child(middle_row)
             .child(status_bar);
