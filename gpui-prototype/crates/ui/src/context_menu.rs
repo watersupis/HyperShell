@@ -1,9 +1,14 @@
-use crate::workspace::HyperShellWorkspace;
+use crate::workspace::{HyperShellWorkspace, parse_hex_color};
 use gpui::{
     Context, Div, InteractiveElement, MouseButton, ParentElement, Pixels, Point, Styled, Window,
     div, px, rgb,
 };
 use hypershell_core::AppTheme;
+use uuid::Uuid;
+
+const MENU_COLORS: &[&str] = &[
+    "#ef4444", "#f97316", "#d97706", "#059669", "#2563eb", "#0891b2", "#7c3aed", "#db2777",
+];
 
 #[derive(Clone)]
 pub(crate) enum ContextAction {
@@ -13,10 +18,13 @@ pub(crate) enum ContextAction {
     OpenOpsHost(String, crate::workspace::OpsSubTab),
     AddMonitorHost(String),
     EditHost(String),
+    DuplicateHost(String),
+    SetHostColor(String, String),
     CopyText(String),
     DeleteHost(String),
     // Local shell actions
     OpenLocalShell(String, bool),
+    ToggleHideLocalShell(String),
     // Tab actions
     CloseTab(usize),
     CloseOtherTabs(usize),
@@ -44,6 +52,7 @@ pub(crate) struct ContextMenuItem {
 pub(crate) struct ContextMenuState {
     pub position: Point<Pixels>,
     pub items: Vec<ContextMenuItem>,
+    pub color_picker_host_id: Option<String>,
 }
 
 impl HyperShellWorkspace {
@@ -53,7 +62,26 @@ impl HyperShellWorkspace {
         items: Vec<ContextMenuItem>,
         cx: &mut Context<Self>,
     ) {
-        self.context_menu = Some(ContextMenuState { position, items });
+        self.context_menu = Some(ContextMenuState {
+            position,
+            items,
+            color_picker_host_id: None,
+        });
+        cx.notify();
+    }
+
+    pub(crate) fn show_host_context_menu(
+        &mut self,
+        position: Point<Pixels>,
+        host_id: String,
+        items: Vec<ContextMenuItem>,
+        cx: &mut Context<Self>,
+    ) {
+        self.context_menu = Some(ContextMenuState {
+            position,
+            items,
+            color_picker_host_id: Some(host_id),
+        });
         cx.notify();
     }
 
@@ -101,6 +129,23 @@ impl HyperShellWorkspace {
                     self.open_host_form(Some(&host), window, cx);
                 }
             }
+            ContextAction::DuplicateHost(host_id) => {
+                if let Some(mut host) = self.ssh_hosts.iter().find(|h| h.id == host_id).cloned() {
+                    host.id = Uuid::new_v4().to_string();
+                    host.name = format!("{} (副本)", host.name);
+                    let _ = self.storage.upsert_host(&host);
+                    self.ssh_hosts = self.storage.list_hosts().unwrap_or_default();
+                    self.status_message = format!("已复制主机: {}", host.name).into();
+                }
+            }
+            ContextAction::SetHostColor(host_id, hex) => {
+                if let Some(mut host) = self.ssh_hosts.iter().find(|h| h.id == host_id).cloned() {
+                    host.color = hex;
+                    let _ = self.storage.upsert_host(&host);
+                    self.ssh_hosts = self.storage.list_hosts().unwrap_or_default();
+                    self.status_message = format!("已更新 {} 颜色标记", host.name).into();
+                }
+            }
             ContextAction::CopyText(text) => {
                 if let Ok(mut cb) = arboard::Clipboard::new() {
                     let _ = cb.set_text(text.clone());
@@ -121,6 +166,19 @@ impl HyperShellWorkspace {
                 {
                     self.open_local_tab(shell, as_split, window, cx);
                 }
+            }
+            ContextAction::ToggleHideLocalShell(shell_id) => {
+                if let Some(pos) = self
+                    .settings
+                    .hidden_local_shells
+                    .iter()
+                    .position(|id| id == &shell_id)
+                {
+                    self.settings.hidden_local_shells.remove(pos);
+                } else {
+                    self.settings.hidden_local_shells.push(shell_id);
+                }
+                self.persist_settings();
             }
             ContextAction::CloseTab(tab_id) => {
                 self.close_tab(tab_id, window, cx);
@@ -191,8 +249,9 @@ impl HyperShellWorkspace {
     ) -> Option<Div> {
         let menu = self.context_menu.as_ref()?;
         let viewport = window.viewport_size();
-        let menu_w = 196.0f32;
-        let est_h = (menu.items.len() as f32) * 30.0 + 16.0;
+        let menu_w = 216.0f32;
+        let extra_h = if menu.color_picker_host_id.is_some() { 56.0 } else { 0.0 };
+        let est_h = (menu.items.len() as f32) * 28.0 + 18.0 + extra_h;
         let vw: f32 = viewport.width.into();
         let vh: f32 = viewport.height.into();
         let raw_x: f32 = menu.position.x.into();
@@ -205,8 +264,8 @@ impl HyperShellWorkspace {
             .left(px(left))
             .top(px(top))
             .w(px(menu_w))
-            .py(px(4.0))
-            .rounded(px(7.0))
+            .py(px(5.0))
+            .rounded(px(8.0))
             .bg(rgb(theme.bg_surface))
             .border_1()
             .border_color(rgb(theme.border))
@@ -245,6 +304,82 @@ impl HyperShellWorkspace {
                     )
                     .child(item.label.clone()),
             );
+        }
+
+        // Inline 8-color dot picker (1:1 match with Electron host context menu!)
+        if let Some(ref hid) = menu.color_picker_host_id {
+            let mut dots = div().flex().items_center().gap(px(6.0)).px(px(12.0)).pb(px(4.0));
+            for (c_idx, hex) in MENU_COLORS.iter().enumerate() {
+                let c = parse_hex_color(hex, theme.success);
+                let host_id_c = hid.clone();
+                let hex_owned = (*hex).to_string();
+                dots = dots.child(
+                    div()
+                        .id(("ctx-color", c_idx))
+                        .w(px(15.0))
+                        .h(px(15.0))
+                        .rounded_full()
+                        .bg(rgb(c))
+                        .cursor_pointer()
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |this, _ev, window, cx| {
+                                cx.stop_propagation();
+                                this.execute_context_action(
+                                    ContextAction::SetHostColor(
+                                        host_id_c.clone(),
+                                        hex_owned.clone(),
+                                    ),
+                                    window,
+                                    cx,
+                                );
+                            }),
+                        ),
+                );
+            }
+            let host_id_clear = hid.clone();
+            dots = dots.child(
+                div()
+                    .id("ctx-color-clear")
+                    .w(px(16.0))
+                    .h(px(16.0))
+                    .rounded_full()
+                    .border_1()
+                    .border_color(rgb(theme.text_muted))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .text_size(px(10.0))
+                    .text_color(rgb(theme.text_muted))
+                    .cursor_pointer()
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, _ev, window, cx| {
+                            cx.stop_propagation();
+                            this.execute_context_action(
+                                ContextAction::SetHostColor(
+                                    host_id_clear.clone(),
+                                    "#059669".into(),
+                                ),
+                                window,
+                                cx,
+                            );
+                        }),
+                    )
+                    .child("×"),
+            );
+
+            list = list
+                .child(div().my(px(3.0)).h(px(1.0)).w_full().bg(rgb(theme.border)))
+                .child(
+                    div()
+                        .px(px(12.0))
+                        .pb(px(4.0))
+                        .text_size(px(10.0))
+                        .text_color(rgb(theme.text_muted))
+                        .child("颜色标记"),
+                )
+                .child(dots);
         }
 
         Some(

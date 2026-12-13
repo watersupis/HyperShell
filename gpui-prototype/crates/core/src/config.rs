@@ -150,6 +150,8 @@ pub struct AppSettings {
     #[serde(default)]
     pub disabled_plugins: Vec<String>,
     #[serde(default)]
+    pub hidden_local_shells: Vec<String>,
+    #[serde(default)]
     pub saved_sessions: Vec<SavedSessionTab>,
 }
 
@@ -164,6 +166,7 @@ impl Default for AppSettings {
             font_family: None,
             mcp: McpSettings::default(),
             disabled_plugins: Vec::new(),
+            hidden_local_shells: Vec::new(),
             saved_sessions: Vec::new(),
         }
     }

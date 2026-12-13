@@ -84,6 +84,7 @@ pub(crate) struct MonitorState {
     pub snapshots: Vec<MonitorHostSnapshot>,
     pub interval_secs: u64,
     pub paused: bool,
+    pub is_refreshing: bool,
     pub status: String,
 }
 
@@ -131,6 +132,7 @@ pub(crate) struct WorkspaceTab {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SettingsSection {
+    General,
     Appearance,
     Terminal,
     Plugins,
@@ -208,6 +210,7 @@ pub struct HyperShellWorkspace {
     pub(crate) mcp_handle: Option<McpServerHandle>,
     pub(crate) sidebar_open: bool,
     pub(crate) local_expanded: bool,
+    pub(crate) show_hidden_shells: bool,
     pub(crate) ssh_expanded: bool,
     pub(crate) host_search_open: bool,
     pub(crate) host_search_input: Entity<TextInput>,
@@ -267,6 +270,7 @@ impl HyperShellWorkspace {
             mcp_handle,
             sidebar_open: !is_sftp_only,
             local_expanded: true,
+            show_hidden_shells: false,
             ssh_expanded: true,
             host_search_open: false,
             host_search_input,
@@ -288,6 +292,7 @@ impl HyperShellWorkspace {
                 snapshots: Vec::new(),
                 interval_secs: 5,
                 paused: false,
+                is_refreshing: false,
                 status: "点击上方主机标签添加要实时监控的主机".into(),
             },
             ops_state: OpsState {
@@ -696,12 +701,12 @@ impl HyperShellWorkspace {
     pub(crate) fn close_tab(&mut self, tab_id: usize, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(idx) = self.tabs.iter().position(|t| t.id == tab_id) {
             let mut removed = self.tabs.remove(idx);
-            if let TabBody::Terminal {
-                child: Some(ref mut child),
-                ..
-            } = removed.body
-            {
-                let _ = child.kill();
+            if let TabBody::Terminal { ref mut child, .. } = removed.body {
+                if let Some(mut proc_handle) = child.take() {
+                    std::thread::spawn(move || {
+                        let _ = proc_handle.kill();
+                    });
+                }
             }
             if self.split_tab_id == Some(tab_id) {
                 self.split_tab_id = None;
@@ -1365,12 +1370,16 @@ impl HyperShellWorkspace {
     }
 
     pub(crate) fn monitor_refresh_all(&mut self, cx: &mut Context<Self>) {
+        if self.monitor_state.is_refreshing {
+            return;
+        }
         let targets: Vec<SshHostEntry> = self
             .monitor_state
             .watched_host_ids
             .iter()
             .filter_map(|id| self.ssh_hosts.iter().find(|h| &h.id == id).cloned())
             .collect();
+        self.monitor_state.is_refreshing = true;
         self.monitor_state.status = format!("Refreshing {} host(s)...", targets.len());
         cx.notify();
 
@@ -1397,6 +1406,7 @@ impl HyperShellWorkspace {
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
+                this.monitor_state.is_refreshing = false;
                 this.monitor_state.status = format!("Refreshed {} host(s)", snaps.len());
                 this.monitor_state.snapshots = snaps;
                 cx.notify();
@@ -1763,11 +1773,11 @@ impl Render for HyperShellWorkspace {
                             .items_center()
                             .justify_center()
                             .cursor_pointer()
-                            .window_control_area(WindowControlArea::Min)
                             .hover(move |s| s.bg(rgb(theme.bg_hover)))
                             .on_mouse_down(
                                 MouseButton::Left,
-                                cx.listener(|_this, _ev, window, _cx| {
+                                cx.listener(|_this, _ev, window, cx| {
+                                    cx.stop_propagation();
                                     window.minimize_window();
                                 }),
                             )
@@ -1782,11 +1792,11 @@ impl Render for HyperShellWorkspace {
                             .items_center()
                             .justify_center()
                             .cursor_pointer()
-                            .window_control_area(WindowControlArea::Max)
                             .hover(move |s| s.bg(rgb(theme.bg_hover)))
                             .on_mouse_down(
                                 MouseButton::Left,
-                                cx.listener(|_this, _ev, window, _cx| {
+                                cx.listener(|_this, _ev, window, cx| {
+                                    cx.stop_propagation();
                                     window.zoom_window();
                                 }),
                             )
@@ -1801,12 +1811,14 @@ impl Render for HyperShellWorkspace {
                             .items_center()
                             .justify_center()
                             .cursor_pointer()
-                            .window_control_area(WindowControlArea::Close)
                             .hover(|s| s.bg(rgb(0xe81123)))
                             .on_mouse_down(
                                 MouseButton::Left,
-                                cx.listener(|_this, _ev, window, _cx| {
-                                    window.remove_window();
+                                cx.listener(|_this, _ev, window, cx| {
+                                    cx.stop_propagation();
+                                    window.defer(cx, |window, _cx| {
+                                        window.remove_window();
+                                    });
                                 }),
                             )
                             .child(icon(ICON_CLOSE, 13.0, theme.text_secondary)),
@@ -2027,7 +2039,7 @@ impl Render for HyperShellWorkspace {
                             .on_mouse_down(
                                 MouseButton::Left,
                                 cx.listener(|this, _ev, _window, cx| {
-                                    this.modal = ActiveModal::Settings(SettingsSection::Appearance);
+                                    this.modal = ActiveModal::Settings(SettingsSection::General);
                                     cx.notify();
                                 }),
                             )
@@ -2158,10 +2170,48 @@ impl Render for HyperShellWorkspace {
                                     }),
                                 )
                                 .child(t(locale, "Rescan")),
+                        )
+                        .child(
+                            div()
+                                .id("btn-show-hidden-local")
+                                .px(px(8.0))
+                                .py(px(3.0))
+                                .rounded(px(5.0))
+                                .bg(rgb(if self.show_hidden_shells {
+                                    theme.bg_active
+                                } else {
+                                    theme.bg_surface
+                                }))
+                                .border_1()
+                                .border_color(rgb(if self.show_hidden_shells {
+                                    theme.accent
+                                } else {
+                                    theme.border
+                                }))
+                                .text_xs()
+                                .text_color(rgb(if self.show_hidden_shells {
+                                    theme.accent
+                                } else {
+                                    theme.text_secondary
+                                }))
+                                .cursor_pointer()
+                                .hover(move |s| s.bg(rgb(theme.bg_hover)))
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(|this, _ev, _window, cx| {
+                                        this.show_hidden_shells = !this.show_hidden_shells;
+                                        cx.notify();
+                                    }),
+                                )
+                                .child("显示隐藏项"),
                         ),
                 );
 
                 for (idx, profile) in self.local_shells.iter().enumerate() {
+                    let is_hidden = self.settings.hidden_local_shells.contains(&profile.id);
+                    if is_hidden && !self.show_hidden_shells {
+                        continue;
+                    }
                     let profile_clone = profile.clone();
                     let shell_id_ctx = profile.id.clone();
                     local_section = local_section.child(
@@ -2189,7 +2239,7 @@ impl Render for HyperShellWorkspace {
                                         ev.position,
                                         vec![
                                             ContextMenuItem {
-                                                label: "打开本地终端".into(),
+                                                label: "连接".into(),
                                                 danger: false,
                                                 separator_before: false,
                                                 action: ContextAction::OpenLocalShell(
@@ -2206,6 +2256,18 @@ impl Render for HyperShellWorkspace {
                                                     true,
                                                 ),
                                             },
+                                            ContextMenuItem {
+                                                label: if is_hidden {
+                                                    "取消隐藏本地终端配置".into()
+                                                } else {
+                                                    "隐藏本地终端配置".into()
+                                                },
+                                                danger: false,
+                                                separator_before: true,
+                                                action: ContextAction::ToggleHideLocalShell(
+                                                    shell_id_ctx.clone(),
+                                                ),
+                                            },
                                         ],
                                         cx,
                                     );
@@ -2215,7 +2277,11 @@ impl Render for HyperShellWorkspace {
                             .child(
                                 div()
                                     .text_xs()
-                                    .text_color(rgb(theme.text_primary))
+                                    .text_color(rgb(if is_hidden {
+                                        theme.text_muted
+                                    } else {
+                                        theme.text_primary
+                                    }))
                                     .child(profile.label.clone()),
                             ),
                     );
@@ -2385,6 +2451,10 @@ impl Render for HyperShellWorkspace {
                     let host_for_edit = host.clone();
                     let host_id_for_sftp = host.id.clone();
                     let host_id_ctx = host.id.clone();
+                    let host_name_ctx = host.name.clone();
+                    let host_for_edit_port = host.port;
+                    let host_for_edit_user = host.username.clone();
+                    let host_for_edit_hostname = host.hostname.clone();
                     let ssh_addr_ctx = format!("{}@{}:{}", host.username, host.hostname, host.port);
                     let custom_bar_color = {
                         let c = parse_hex_color(&host.color, theme.success);
@@ -2417,20 +2487,61 @@ impl Render for HyperShellWorkspace {
                                 cx.listener(move |this, ev: &MouseDownEvent, _window, cx| {
                                     cx.stop_propagation();
                                     let hid = host_id_ctx.clone();
-                                    this.show_context_menu(
+                                    let ssh_cmd = format!("ssh -p {} {}@{}", host_for_edit_port, host_for_edit_user, host_for_edit_hostname);
+                                    this.show_host_context_menu(
                                         ev.position,
+                                        hid.clone(),
                                         vec![
                                             ContextMenuItem {
-                                                label: "连接 SSH 终端".into(),
+                                                label: "连接".into(),
                                                 danger: false,
                                                 separator_before: false,
                                                 action: ContextAction::OpenSshHost(hid.clone()),
                                             },
                                             ContextMenuItem {
-                                                label: "打开 SFTP 文件管理".into(),
+                                                label: "编辑主机".into(),
+                                                danger: false,
+                                                separator_before: true,
+                                                action: ContextAction::EditHost(hid.clone()),
+                                            },
+                                            ContextMenuItem {
+                                                label: "复制主机名".into(),
                                                 danger: false,
                                                 separator_before: false,
+                                                action: ContextAction::CopyText(host_name_ctx.clone()),
+                                            },
+                                            ContextMenuItem {
+                                                label: "复制地址".into(),
+                                                danger: false,
+                                                separator_before: false,
+                                                action: ContextAction::CopyText(ssh_addr_ctx.clone()),
+                                            },
+                                            ContextMenuItem {
+                                                label: "复制 SSH 命令".into(),
+                                                danger: false,
+                                                separator_before: false,
+                                                action: ContextAction::CopyText(ssh_cmd),
+                                            },
+                                            ContextMenuItem {
+                                                label: "复制主机".into(),
+                                                danger: false,
+                                                separator_before: false,
+                                                action: ContextAction::DuplicateHost(hid.clone()),
+                                            },
+                                            ContextMenuItem {
+                                                label: "SFTP 文件管理".into(),
+                                                danger: false,
+                                                separator_before: true,
                                                 action: ContextAction::OpenSftpHost(hid.clone()),
+                                            },
+                                            ContextMenuItem {
+                                                label: "Docker 管理".into(),
+                                                danger: false,
+                                                separator_before: false,
+                                                action: ContextAction::OpenOpsHost(
+                                                    hid.clone(),
+                                                    OpsSubTab::Docker,
+                                                ),
                                             },
                                             ContextMenuItem {
                                                 label: "进程与端口管理".into(),
@@ -2442,34 +2553,13 @@ impl Render for HyperShellWorkspace {
                                                 ),
                                             },
                                             ContextMenuItem {
-                                                label: "Docker 容器管理".into(),
-                                                danger: false,
-                                                separator_before: false,
-                                                action: ContextAction::OpenOpsHost(
-                                                    hid.clone(),
-                                                    OpsSubTab::Docker,
-                                                ),
-                                            },
-                                            ContextMenuItem {
                                                 label: "添加到主机监控".into(),
                                                 danger: false,
                                                 separator_before: false,
                                                 action: ContextAction::AddMonitorHost(hid.clone()),
                                             },
                                             ContextMenuItem {
-                                                label: "编辑主机".into(),
-                                                danger: false,
-                                                separator_before: true,
-                                                action: ContextAction::EditHost(hid.clone()),
-                                            },
-                                            ContextMenuItem {
-                                                label: "复制连接地址".into(),
-                                                danger: false,
-                                                separator_before: false,
-                                                action: ContextAction::CopyText(ssh_addr_ctx.clone()),
-                                            },
-                                            ContextMenuItem {
-                                                label: "删除主机".into(),
+                                                label: "删除".into(),
                                                 danger: true,
                                                 separator_before: true,
                                                 action: ContextAction::DeleteHost(hid),

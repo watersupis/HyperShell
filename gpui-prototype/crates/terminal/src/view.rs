@@ -696,13 +696,21 @@ impl Render for NativeTerminalView {
                         let cols = ((avail_w / cw_f32) as usize).max(2);
                         let rows = ((avail_h / ch_f32) as usize).max(2);
 
-                        let mut term = term_arc.lock();
-                        if cols != term.columns() || rows != term.screen_lines() {
-                            if let Some(ref cb) = resize_cb {
-                                cb(cols, rows);
+                        let mut resized = false;
+                        {
+                            let mut term = term_arc.lock();
+                            if cols != term.columns() || rows != term.screen_lines() {
+                                term.resize(TermSize { cols, rows });
+                                resized = true;
                             }
-                            term.resize(TermSize { cols, rows });
                         }
+                        if resized {
+                            if let Some(ref cb) = resize_cb {
+                                let cb_clone = cb.clone();
+                                std::thread::spawn(move || cb_clone(cols, rows));
+                            }
+                        }
+                        let term = term_arc.lock();
 
                         let palette = &options.palette;
                         let bg_hsla = rgb_to_hsla(palette.background);

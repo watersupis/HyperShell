@@ -30,7 +30,24 @@ struct Cli {
     host: Option<String>,
 }
 
+fn install_panic_hook() {
+    std::panic::set_hook(Box::new(|info| {
+        let log_path = hypershell_core::config_dir().join("crash.log");
+        if let Some(parent) = log_path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        let bt = std::backtrace::Backtrace::force_capture();
+        let entry = format!("=== PANIC ===\n{info}\n{bt}\n\n");
+        let _ = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&log_path)
+            .and_then(|mut f| std::io::Write::write_all(&mut f, entry.as_bytes()));
+    }));
+}
+
 fn main() {
+    install_panic_hook();
     let cli = Cli::parse();
 
     if cli.mcp_only {

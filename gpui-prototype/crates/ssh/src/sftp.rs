@@ -6,8 +6,11 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::{Arc, OnceLock};
+use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::Mutex as TokioMutex;
+
+const SFTP_OP_TIMEOUT: Duration = Duration::from_secs(12);
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RemoteFileEntry {
@@ -32,16 +35,20 @@ fn pool() -> &'static TokioMutex<HashMap<String, Arc<TokioMutex<PooledSftp>>>> {
 }
 
 async fn open_fresh_sftp(host: &SshHostEntry) -> Result<PooledSftp> {
-    let session = connect_and_auth(host).await?;
-    let channel = session.channel_open_session().await?;
-    channel.request_subsystem(true, "sftp").await?;
-    let sftp = SftpSession::new(channel.into_stream())
-        .await
-        .context("Failed to initialize SFTP subsystem")?;
-    Ok(PooledSftp {
-        _session: session,
-        sftp,
+    tokio::time::timeout(SFTP_OP_TIMEOUT, async {
+        let session = connect_and_auth(host).await?;
+        let channel = session.channel_open_session().await?;
+        channel.request_subsystem(true, "sftp").await?;
+        let sftp = SftpSession::new(channel.into_stream())
+            .await
+            .context("Failed to initialize SFTP subsystem")?;
+        Ok(PooledSftp {
+            _session: session,
+            sftp,
+        })
     })
+    .await
+    .context("Timed out opening SFTP session")?
 }
 
 async fn get_pooled_sftp(host: &SshHostEntry) -> Result<Arc<TokioMutex<PooledSftp>>> {
@@ -66,11 +73,12 @@ async fn evict_pooled_sftp(host: &SshHostEntry) {
 
 async fn list_dir_once(host: &SshHostEntry, remote_path: &str) -> Result<Vec<RemoteFileEntry>> {
     let entry_arc = get_pooled_sftp(host).await?;
-    let guard = entry_arc.lock().await;
-    let dir = guard
-        .sftp
-        .read_dir(remote_path)
+    let guard = tokio::time::timeout(SFTP_OP_TIMEOUT, entry_arc.lock())
         .await
+        .context("SFTP session busy (timed out waiting for lock)")?;
+    let dir = tokio::time::timeout(SFTP_OP_TIMEOUT, guard.sftp.read_dir(remote_path))
+        .await
+        .with_context(|| format!("Timed out listing {}", remote_path))?
         .with_context(|| format!("Failed to list remote directory {}", remote_path))?;
 
     let base = remote_path.trim_end_matches('/');
@@ -118,15 +126,21 @@ pub fn sftp_list_dir(host: &SshHostEntry, remote_path: &str) -> Result<Vec<Remot
 
 async fn read_file_once(host: &SshHostEntry, remote_path: &str) -> Result<Vec<u8>> {
     let entry_arc = get_pooled_sftp(host).await?;
-    let guard = entry_arc.lock().await;
-    let mut file = guard
-        .sftp
-        .open(remote_path)
+    let guard = tokio::time::timeout(SFTP_OP_TIMEOUT, entry_arc.lock())
         .await
-        .with_context(|| format!("Failed to open remote file {}", remote_path))?;
-    let mut buf = Vec::new();
-    file.read_to_end(&mut buf).await?;
-    Ok(buf)
+        .context("SFTP session busy")?;
+    tokio::time::timeout(Duration::from_secs(20), async {
+        let mut file = guard
+            .sftp
+            .open(remote_path)
+            .await
+            .with_context(|| format!("Failed to open remote file {}", remote_path))?;
+        let mut buf = Vec::new();
+        file.read_to_end(&mut buf).await?;
+        Ok(buf)
+    })
+    .await
+    .with_context(|| format!("Timed out reading {}", remote_path))?
 }
 
 pub async fn sftp_read_file_async(host: &SshHostEntry, remote_path: &str) -> Result<Vec<u8>> {
@@ -145,15 +159,21 @@ pub fn sftp_read_file(host: &SshHostEntry, remote_path: &str) -> Result<Vec<u8>>
 
 async fn write_file_once(host: &SshHostEntry, remote_path: &str, data: &[u8]) -> Result<()> {
     let entry_arc = get_pooled_sftp(host).await?;
-    let guard = entry_arc.lock().await;
-    let mut file = guard
-        .sftp
-        .create(remote_path)
+    let guard = tokio::time::timeout(SFTP_OP_TIMEOUT, entry_arc.lock())
         .await
-        .with_context(|| format!("Failed to create remote file {}", remote_path))?;
-    file.write_all(data).await?;
-    file.flush().await?;
-    Ok(())
+        .context("SFTP session busy")?;
+    tokio::time::timeout(Duration::from_secs(30), async {
+        let mut file = guard
+            .sftp
+            .create(remote_path)
+            .await
+            .with_context(|| format!("Failed to create remote file {}", remote_path))?;
+        file.write_all(data).await?;
+        file.flush().await?;
+        Ok(())
+    })
+    .await
+    .with_context(|| format!("Timed out writing {}", remote_path))?
 }
 
 pub async fn sftp_write_file_async(
@@ -220,11 +240,12 @@ pub fn sftp_download_file(
 
 pub async fn sftp_mkdir_async(host: &SshHostEntry, remote_path: &str) -> Result<()> {
     let entry_arc = get_pooled_sftp(host).await?;
-    let guard = entry_arc.lock().await;
-    guard
-        .sftp
-        .create_dir(remote_path)
+    let guard = tokio::time::timeout(SFTP_OP_TIMEOUT, entry_arc.lock())
         .await
+        .context("SFTP session busy")?;
+    tokio::time::timeout(SFTP_OP_TIMEOUT, guard.sftp.create_dir(remote_path))
+        .await
+        .context("Timed out creating directory")?
         .with_context(|| format!("Failed to mkdir {}", remote_path))?;
     Ok(())
 }
@@ -239,12 +260,19 @@ pub async fn sftp_remove_async(
     is_dir: bool,
 ) -> Result<()> {
     let entry_arc = get_pooled_sftp(host).await?;
-    let guard = entry_arc.lock().await;
-    if is_dir {
-        guard.sftp.remove_dir(remote_path).await?;
-    } else {
-        guard.sftp.remove_file(remote_path).await?;
-    }
+    let guard = tokio::time::timeout(SFTP_OP_TIMEOUT, entry_arc.lock())
+        .await
+        .context("SFTP session busy")?;
+    let res = tokio::time::timeout(SFTP_OP_TIMEOUT, async {
+        if is_dir {
+            guard.sftp.remove_dir(remote_path).await
+        } else {
+            guard.sftp.remove_file(remote_path).await
+        }
+    })
+    .await
+    .context("Timed out removing remote path")?;
+    res?;
     Ok(())
 }
 

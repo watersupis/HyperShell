@@ -35,6 +35,7 @@ pub fn t(locale: Locale, key: &'static str) -> &'static str {
         "Theme" => "主题",
         "Hosts config" => "主机配置",
         "Settings" => "设置",
+        "General" => "常规",
         "Appearance" => "外观",
         "Terminal" => "终端",
         "Plugins" => "插件",

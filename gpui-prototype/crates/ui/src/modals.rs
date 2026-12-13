@@ -306,6 +306,82 @@ impl HyperShellWorkspace {
         };
 
         let right_pane = match section {
+            SettingsSection::General => div()
+                .flex()
+                .flex_col()
+                .gap(px(14.0))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap(px(2.0))
+                                .child(div().text_xs().font_weight(FontWeight::MEDIUM).child("语言 / Language"))
+                                .child(div().text_size(px(11.0)).text_color(rgb(theme.text_muted)).child("选择 HyperShell 的界面语言")),
+                        )
+                        .child(
+                            div()
+                                .id("set-lang-toggle")
+                                .px(px(12.0))
+                                .py(px(5.0))
+                                .rounded(px(6.0))
+                                .bg(rgb(theme.bg_canvas))
+                                .border_1()
+                                .border_color(rgb(theme.border))
+                                .text_xs()
+                                .cursor_pointer()
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(|this, _ev, _window, cx| {
+                                        this.toggle_locale(cx);
+                                    }),
+                                )
+                                .child(match locale {
+                                    Locale::ZhCn => "简体中文",
+                                    Locale::En => "English",
+                                }),
+                        ),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap(px(2.0))
+                                .child(div().text_xs().font_weight(FontWeight::MEDIUM).child("外观明暗切换"))
+                                .child(div().text_size(px(11.0)).text_color(rgb(theme.text_muted)).child("快速在深色与浅色主题之间切换")),
+                        )
+                        .child(
+                            div()
+                                .id("set-darklight-btn")
+                                .px(px(12.0))
+                                .py(px(5.0))
+                                .rounded(px(6.0))
+                                .bg(rgb(theme.bg_canvas))
+                                .border_1()
+                                .border_color(rgb(theme.border))
+                                .text_xs()
+                                .cursor_pointer()
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(|this, _ev, _window, cx| {
+                                        this.toggle_dark_light(cx);
+                                    }),
+                                )
+                                .child(match theme.variant {
+                                    ThemeVariant::Light => "浅色 (Light)",
+                                    ThemeVariant::Dark => "深色 (Dark)",
+                                }),
+                        ),
+                ),
             SettingsSection::Appearance => {
                 let mut dark_grid = div().flex().flex_wrap().gap(px(8.0));
                 let mut light_grid = div().flex().flex_wrap().gap(px(8.0));
@@ -790,11 +866,12 @@ impl HyperShellWorkspace {
                             .flex()
                             .flex_col()
                             .gap(px(4.0))
-                            .child(nav_item("set-app", "Appearance", SettingsSection::Appearance, ICON_PALETTE))
+                            .child(nav_item("set-gen", "General", SettingsSection::General, ICON_SETTINGS))
                             .child(nav_item("set-term", "Terminal", SettingsSection::Terminal, ICON_TERMINAL))
+                            .child(nav_item("set-app", "Appearance", SettingsSection::Appearance, ICON_PALETTE))
                             .child(nav_item("set-plugins", "Plugins", SettingsSection::Plugins, ICON_BOX))
                             .child(nav_item("set-mcp", "MCP", SettingsSection::Mcp, ICON_SERVER))
-                            .child(nav_item("set-about", "About", SettingsSection::About, ICON_SETTINGS)),
+                            .child(nav_item("set-about", "About", SettingsSection::About, ICON_LOGS)),
                     )
                     .child(div().flex_1().min_h_0().overflow_hidden().p(px(16.0)).child(right_pane)),
             )
