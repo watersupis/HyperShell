@@ -90,6 +90,12 @@ impl HyperShellWorkspace {
             ActiveModal::QuickSearch(input) => {
                 self.render_quick_search_modal(input, theme, locale, cx)
             }
+            ActiveModal::Workspaces(name_input) => {
+                self.render_workspaces_modal(name_input, theme, cx)
+            }
+            ActiveModal::Recordings(preview) => {
+                self.render_recordings_modal(preview, theme, cx)
+            }
         };
 
         Some(

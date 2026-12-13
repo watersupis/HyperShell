@@ -29,6 +29,9 @@ pub(crate) enum ContextAction {
     CloseTab(usize),
     CloseOtherTabs(usize),
     CloseTabsRight(usize),
+    SplitTabRight(usize),
+    SplitTabDown(usize),
+    SetTabColor(usize, Option<u32>),
     // SFTP actions
     SftpEnterOrPreview(usize, String, bool),
     SftpDownload(usize, String, String),
@@ -53,6 +56,7 @@ pub(crate) struct ContextMenuState {
     pub position: Point<Pixels>,
     pub items: Vec<ContextMenuItem>,
     pub color_picker_host_id: Option<String>,
+    pub color_picker_tab_id: Option<usize>,
 }
 
 impl HyperShellWorkspace {
@@ -66,6 +70,7 @@ impl HyperShellWorkspace {
             position,
             items,
             color_picker_host_id: None,
+            color_picker_tab_id: None,
         });
         cx.notify();
     }
@@ -81,6 +86,23 @@ impl HyperShellWorkspace {
             position,
             items,
             color_picker_host_id: Some(host_id),
+            color_picker_tab_id: None,
+        });
+        cx.notify();
+    }
+
+    pub(crate) fn show_tab_context_menu(
+        &mut self,
+        position: Point<Pixels>,
+        tab_id: usize,
+        items: Vec<ContextMenuItem>,
+        cx: &mut Context<Self>,
+    ) {
+        self.context_menu = Some(ContextMenuState {
+            position,
+            items,
+            color_picker_host_id: None,
+            color_picker_tab_id: Some(tab_id),
         });
         cx.notify();
     }
@@ -202,6 +224,22 @@ impl HyperShellWorkspace {
                     }
                 }
             }
+            ContextAction::SplitTabRight(tab_id) => {
+                self.split_vertical = false;
+                self.select_tab(tab_id, window, cx);
+                self.toggle_split(window, cx);
+            }
+            ContextAction::SplitTabDown(tab_id) => {
+                self.split_vertical = true;
+                self.select_tab(tab_id, window, cx);
+                self.toggle_split(window, cx);
+            }
+            ContextAction::SetTabColor(tab_id, color) => {
+                if let Some(tab) = self.tabs.iter_mut().find(|t| t.id == tab_id) {
+                    tab.accent_override = color;
+                    self.status_message = "已更新标签颜色".into();
+                }
+            }
             ContextAction::SftpEnterOrPreview(tab_id, rpath, is_dir) => {
                 if is_dir {
                     if let Some(s) = self.sftp_state_mut(tab_id) {
@@ -251,7 +289,11 @@ impl HyperShellWorkspace {
         let viewport = window.viewport_size();
         let menu_w = 216.0f32;
         let sep_count = menu.items.iter().filter(|i| i.separator_before).count() as f32;
-        let extra_h = if menu.color_picker_host_id.is_some() { 64.0 } else { 0.0 };
+        let extra_h = if menu.color_picker_host_id.is_some() || menu.color_picker_tab_id.is_some() {
+            64.0
+        } else {
+            0.0
+        };
         let est_h = (menu.items.len() as f32) * 32.0 + sep_count * 8.0 + 20.0 + extra_h;
         let vw: f32 = viewport.width.into();
         let vh: f32 = viewport.height.into();
@@ -388,6 +430,72 @@ impl HyperShellWorkspace {
                         .text_size(px(10.0))
                         .text_color(rgb(theme.text_muted))
                         .child("颜色标记"),
+                )
+                .child(dots);
+        }
+
+        if let Some(tid) = menu.color_picker_tab_id {
+            let mut dots = div().flex().items_center().gap(px(6.0)).px(px(12.0)).pb(px(4.0));
+            for (c_idx, hex) in MENU_COLORS.iter().enumerate() {
+                let c = parse_hex_color(hex, theme.accent);
+                dots = dots.child(
+                    div()
+                        .id(("ctx-tab-color", c_idx))
+                        .w(px(15.0))
+                        .h(px(15.0))
+                        .rounded_full()
+                        .bg(rgb(c))
+                        .cursor_pointer()
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |this, _ev, window, cx| {
+                                cx.stop_propagation();
+                                this.execute_context_action(
+                                    ContextAction::SetTabColor(tid, Some(c)),
+                                    window,
+                                    cx,
+                                );
+                            }),
+                        ),
+                );
+            }
+            dots = dots.child(
+                div()
+                    .id("ctx-tab-color-clear")
+                    .w(px(16.0))
+                    .h(px(16.0))
+                    .rounded_full()
+                    .border_1()
+                    .border_color(rgb(theme.text_muted))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .text_size(px(10.0))
+                    .text_color(rgb(theme.text_muted))
+                    .cursor_pointer()
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, _ev, window, cx| {
+                            cx.stop_propagation();
+                            this.execute_context_action(
+                                ContextAction::SetTabColor(tid, None),
+                                window,
+                                cx,
+                            );
+                        }),
+                    )
+                    .child("×"),
+            );
+
+            list = list
+                .child(div().my(px(3.0)).h(px(1.0)).w_full().bg(rgb(theme.border)))
+                .child(
+                    div()
+                        .px(px(12.0))
+                        .pb(px(4.0))
+                        .text_size(px(10.0))
+                        .text_color(rgb(theme.text_muted))
+                        .child("更改标签颜色"),
                 )
                 .child(dots);
         }

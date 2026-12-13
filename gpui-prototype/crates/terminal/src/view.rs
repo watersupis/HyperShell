@@ -123,6 +123,8 @@ pub struct NativeTerminalView {
     resize_callback: Option<Arc<dyn Fn(usize, usize) + Send + Sync>>,
     title_callback: Option<Box<dyn Fn(String, &mut Window, &mut Context<Self>)>>,
     title_rx: flume::Receiver<String>,
+    transcript_file: Arc<Mutex<Option<std::fs::File>>>,
+    recording_file: Arc<Mutex<Option<std::fs::File>>>,
     _reader_task: Task<()>,
 }
 
@@ -296,6 +298,10 @@ impl NativeTerminalView {
 
         let term_for_task = term.clone();
         let processor_for_task = processor.clone();
+        let transcript_file: Arc<Mutex<Option<std::fs::File>>> = Arc::new(Mutex::new(None));
+        let recording_file: Arc<Mutex<Option<std::fs::File>>> = Arc::new(Mutex::new(None));
+        let transcript_for_task = transcript_file.clone();
+        let recording_for_task = recording_file.clone();
         let reader_task = cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             while let Ok(first) = bytes_rx.recv_async().await {
                 // Batch any immediately queued chunks to minimize lock/repaint churn on burst output.
@@ -305,6 +311,14 @@ impl NativeTerminalView {
                     if combined.len() >= 64 * 1024 {
                         break;
                     }
+                }
+                if let Some(ref mut f) = *transcript_for_task.lock() {
+                    let _ = f.write_all(&combined);
+                    let _ = f.flush();
+                }
+                if let Some(ref mut f) = *recording_for_task.lock() {
+                    let _ = f.write_all(&combined);
+                    let _ = f.flush();
                 }
                 {
                     let mut term_guard = term_for_task.lock();
@@ -339,6 +353,8 @@ impl NativeTerminalView {
             resize_callback: None,
             title_callback: None,
             title_rx,
+            transcript_file,
+            recording_file,
             _reader_task: reader_task,
         }
     }
@@ -375,6 +391,26 @@ impl NativeTerminalView {
 
     pub fn resolved_font_name(&self) -> SharedString {
         self.geometry.lock().resolved_font.clone()
+    }
+
+    pub fn send_text(&self, text: &str) {
+        self.write_bytes(text.as_bytes());
+    }
+
+    pub fn is_logging_transcript(&self) -> bool {
+        self.transcript_file.lock().is_some()
+    }
+
+    pub fn set_transcript_file(&self, file: Option<std::fs::File>) {
+        *self.transcript_file.lock() = file;
+    }
+
+    pub fn is_recording(&self) -> bool {
+        self.recording_file.lock().is_some()
+    }
+
+    pub fn set_recording_file(&self, file: Option<std::fs::File>) {
+        *self.recording_file.lock() = file;
     }
 
     fn write_bytes(&self, bytes: &[u8]) {
