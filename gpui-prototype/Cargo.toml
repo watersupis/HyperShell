@@ -1,0 +1,27 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/core",
+    "crates/terminal",
+    "crates/ssh",
+    "crates/ui",
+    "apps/hypershell-gpui",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+
+[workspace.dependencies]
+anyhow = "1"
+arboard = "3"
+alacritty_terminal = "0.25.1"
+dirs = "6"
+flume = "0.12"
+gpui = "0.2.2"
+parking_lot = "0.12"
+portable-pty = "0.9"
+russh = { version = "0.66", default-features = false, features = ["ring", "flate2", "cipher-aes-cbc", "cipher-aes-ctr", "cipher-aes-gcm", "kex-dh", "kex-ecdh", "key-ecdsa", "key-rsa", "key-encryption", "hash-sha1"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "io-util", "net", "time"] }

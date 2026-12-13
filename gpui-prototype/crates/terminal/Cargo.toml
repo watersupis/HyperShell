@@ -1,0 +1,15 @@
+[package]
+name = "hypershell-terminal"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+alacritty_terminal.workspace = true
+anyhow.workspace = true
+arboard.workspace = true
+dirs.workspace = true
+flume.workspace = true
+gpui.workspace = true
+hypershell-core = { path = "../core" }
+parking_lot.workspace = true
+portable-pty.workspace = true

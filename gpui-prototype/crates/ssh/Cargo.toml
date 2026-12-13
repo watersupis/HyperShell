@@ -1,0 +1,11 @@
+[package]
+name = "hypershell-ssh"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+dirs.workspace = true
+hypershell-core = { path = "../core" }
+russh.workspace = true
+tokio.workspace = true

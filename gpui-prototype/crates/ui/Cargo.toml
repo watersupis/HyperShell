@@ -1,0 +1,11 @@
+[package]
+name = "hypershell-ui"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+gpui.workspace = true
+hypershell-core = { path = "../core" }
+hypershell-ssh = { path = "../ssh" }
+hypershell-terminal = { path = "../terminal" }
+portable-pty.workspace = true

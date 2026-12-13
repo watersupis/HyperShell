@@ -1,0 +1,8 @@
+[package]
+name = "hypershell-gpui"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+gpui.workspace = true
+hypershell-ui = { path = "../../crates/ui" }
