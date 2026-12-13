@@ -145,6 +145,20 @@ pub struct AppSettings {
     pub locale: Locale,
     pub font_size: f32,
     pub font_family: Option<String>,
+    #[serde(default = "default_true")]
+    pub session_recovery_prompt: bool,
+    #[serde(default = "default_true")]
+    pub crash_recovery_prompt: bool,
+    #[serde(default = "default_true")]
+    pub show_running_program_in_tab: bool,
+    #[serde(default = "default_true")]
+    pub confirm_on_close: bool,
+    #[serde(default)]
+    pub enable_telnet: bool,
+    #[serde(default = "default_true")]
+    pub sftp_show_hidden: bool,
+    #[serde(default = "default_true")]
+    pub copy_on_select: bool,
     #[serde(default)]
     pub mcp: McpSettings,
     #[serde(default)]
@@ -164,6 +178,13 @@ impl Default for AppSettings {
             locale: Locale::ZhCn,
             font_size: 14.0,
             font_family: None,
+            session_recovery_prompt: true,
+            crash_recovery_prompt: true,
+            show_running_program_in_tab: true,
+            confirm_on_close: true,
+            enable_telnet: false,
+            sftp_show_hidden: true,
+            copy_on_select: true,
             mcp: McpSettings::default(),
             disabled_plugins: Vec::new(),
             hidden_local_shells: Vec::new(),

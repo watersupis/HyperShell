@@ -133,11 +133,16 @@ pub(crate) struct WorkspaceTab {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SettingsSection {
     General,
-    Appearance,
+    Security,
     Terminal,
+    Appearance,
+    SshKeys,
+    HostImport,
+    Sftp,
     Plugins,
     Mcp,
-    About,
+    Backup,
+    Updates,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
