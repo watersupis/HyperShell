@@ -259,6 +259,15 @@ impl HyperShellWorkspace {
         locale: Locale,
         cx: &mut Context<Self>,
     ) -> Div {
+        let right_pane = match section {
+            SettingsSection::General => self.render_settings_general(theme, locale, cx),
+            SettingsSection::Appearance => self.render_settings_appearance(theme, cx),
+            SettingsSection::Terminal => self.render_settings_terminal(theme, cx),
+            SettingsSection::Plugins => self.render_settings_plugins(theme, locale, cx),
+            SettingsSection::Mcp => self.render_settings_mcp(theme, locale, cx),
+            SettingsSection::About => self.render_settings_about(theme),
+        };
+
         let nav_item = |id: &'static str, label: &'static str, target: SettingsSection, icon_path: &'static str| {
             let active = section == target;
             div()
@@ -303,510 +312,6 @@ impl HyperShellWorkspace {
                         })
                         .child(t(locale, label)),
                 )
-        };
-
-        let right_pane = match section {
-            SettingsSection::General => div()
-                .flex()
-                .flex_col()
-                .gap(px(14.0))
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .child(
-                            div()
-                                .flex()
-                                .flex_col()
-                                .gap(px(2.0))
-                                .child(div().text_xs().font_weight(FontWeight::MEDIUM).child("语言 / Language"))
-                                .child(div().text_size(px(11.0)).text_color(rgb(theme.text_muted)).child("选择 HyperShell 的界面语言")),
-                        )
-                        .child(
-                            div()
-                                .id("set-lang-toggle")
-                                .px(px(12.0))
-                                .py(px(5.0))
-                                .rounded(px(6.0))
-                                .bg(rgb(theme.bg_canvas))
-                                .border_1()
-                                .border_color(rgb(theme.border))
-                                .text_xs()
-                                .cursor_pointer()
-                                .on_mouse_down(
-                                    MouseButton::Left,
-                                    cx.listener(|this, _ev, _window, cx| {
-                                        this.toggle_locale(cx);
-                                    }),
-                                )
-                                .child(match locale {
-                                    Locale::ZhCn => "简体中文",
-                                    Locale::En => "English",
-                                }),
-                        ),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .child(
-                            div()
-                                .flex()
-                                .flex_col()
-                                .gap(px(2.0))
-                                .child(div().text_xs().font_weight(FontWeight::MEDIUM).child("外观明暗切换"))
-                                .child(div().text_size(px(11.0)).text_color(rgb(theme.text_muted)).child("快速在深色与浅色主题之间切换")),
-                        )
-                        .child(
-                            div()
-                                .id("set-darklight-btn")
-                                .px(px(12.0))
-                                .py(px(5.0))
-                                .rounded(px(6.0))
-                                .bg(rgb(theme.bg_canvas))
-                                .border_1()
-                                .border_color(rgb(theme.border))
-                                .text_xs()
-                                .cursor_pointer()
-                                .on_mouse_down(
-                                    MouseButton::Left,
-                                    cx.listener(|this, _ev, _window, cx| {
-                                        this.toggle_dark_light(cx);
-                                    }),
-                                )
-                                .child(match theme.variant {
-                                    ThemeVariant::Light => "浅色 (Light)",
-                                    ThemeVariant::Dark => "深色 (Dark)",
-                                }),
-                        ),
-                ),
-            SettingsSection::Appearance => {
-                let mut dark_grid = div().flex().flex_wrap().gap(px(8.0));
-                let mut light_grid = div().flex().flex_wrap().gap(px(8.0));
-                for (idx, item) in all_themes().iter().enumerate() {
-                    let tid = item.id;
-                    let selected = self.settings.theme == item.id;
-                    let card = div()
-                        .id(("theme-card", idx))
-                        .w(px(176.0))
-                        .px(px(10.0))
-                        .py(px(8.0))
-                        .rounded(px(6.0))
-                        .border_1()
-                        .border_color(rgb(if selected { theme.accent } else { theme.border }))
-                        .bg(rgb(if selected { theme.bg_active } else { theme.bg_canvas }))
-                        .flex()
-                        .items_center()
-                        .gap(px(8.0))
-                        .cursor_pointer()
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(move |this, _ev, _window, cx| {
-                                this.set_theme(tid, cx);
-                            }),
-                        )
-                        .child(
-                            div()
-                                .w(px(12.0))
-                                .h(px(12.0))
-                                .rounded_full()
-                                .bg(rgb(item.bg_canvas))
-                                .border_1()
-                                .border_color(rgb(item.accent)),
-                        )
-                        .child(
-                            div()
-                                .text_xs()
-                                .text_color(rgb(theme.text_primary))
-                                .child(item.label),
-                        );
-                    match item.variant {
-                        ThemeVariant::Dark => dark_grid = dark_grid.child(card),
-                        ThemeVariant::Light => light_grid = light_grid.child(card),
-                    }
-                }
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(12.0))
-                    .child(div().text_xs().text_color(rgb(theme.text_muted)).child("深色 / Dark"))
-                    .child(dark_grid)
-                    .child(div().text_xs().text_color(rgb(theme.text_muted)).child("浅色 / Light"))
-                    .child(light_grid)
-            }
-            SettingsSection::Terminal => {
-                let fs = self.settings.font_size;
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(12.0))
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .child(div().text_xs().child("字体大小 / Font Size"))
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .gap(px(8.0))
-                                    .child(
-                                        div()
-                                            .id("font-dec")
-                                            .px(px(10.0))
-                                            .py(px(4.0))
-                                            .rounded(px(5.0))
-                                            .border_1()
-                                            .border_color(rgb(theme.border))
-                                            .cursor_pointer()
-                                            .on_mouse_down(
-                                                MouseButton::Left,
-                                                cx.listener(|this, _ev, _window, cx| {
-                                                    this.settings.font_size =
-                                                        (this.settings.font_size - 1.0).max(10.0);
-                                                    this.persist_settings();
-                                                    cx.notify();
-                                                }),
-                                            )
-                                            .child("-"),
-                                    )
-                                    .child(div().text_xs().child(format!("{fs:.0} px")))
-                                    .child(
-                                        div()
-                                            .id("font-inc")
-                                            .px(px(10.0))
-                                            .py(px(4.0))
-                                            .rounded(px(5.0))
-                                            .border_1()
-                                            .border_color(rgb(theme.border))
-                                            .cursor_pointer()
-                                            .on_mouse_down(
-                                                MouseButton::Left,
-                                                cx.listener(|this, _ev, _window, cx| {
-                                                    this.settings.font_size =
-                                                        (this.settings.font_size + 1.0).min(24.0);
-                                                    this.persist_settings();
-                                                    cx.notify();
-                                                }),
-                                            )
-                                            .child("+"),
-                                    ),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(rgb(theme.text_muted))
-                            .child("自动优先使用 Nerd Font（CaskaydiaMono Nerd Font Mono）+ Microsoft YaHei UI 中文字体回退。"),
-                    )
-            }
-            SettingsSection::Plugins => {
-                let mut list = div()
-                    .id("plugins-scroll")
-                    .flex_1()
-                    .min_h_0()
-                    .flex()
-                    .flex_col()
-                    .gap(px(6.0))
-                    .overflow_y_scroll();
-
-                for (idx, plugin) in self.plugins.iter().enumerate() {
-                    let pid = plugin.id.clone();
-                    let enabled = self.is_plugin_enabled(&plugin.id);
-                    let run_plugin = plugin.clone();
-                    let has_cmd = plugin.command.is_some();
-                    list = list.child(
-                        div()
-                            .id(("plugin-row", idx))
-                            .px(px(10.0))
-                            .py(px(8.0))
-                            .rounded(px(6.0))
-                            .bg(rgb(theme.bg_canvas))
-                            .border_1()
-                            .border_color(rgb(theme.border))
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .gap(px(8.0))
-                            .child(
-                                div()
-                                    .min_w_0()
-                                    .flex_1()
-                                    .flex()
-                                    .flex_col()
-                                    .gap(px(2.0))
-                                    .child(
-                                        div()
-                                            .flex()
-                                            .items_center()
-                                            .gap(px(6.0))
-                                            .child(
-                                                div()
-                                                    .text_xs()
-                                                    .font_weight(FontWeight::SEMIBOLD)
-                                                    .text_color(rgb(theme.text_primary))
-                                                    .child(plugin.name.clone()),
-                                            )
-                                            .child(
-                                                div()
-                                                    .px(px(5.0))
-                                                    .py(px(1.0))
-                                                    .rounded(px(3.0))
-                                                    .bg(rgb(theme.bg_active))
-                                                    .text_size(px(10.0))
-                                                    .text_color(rgb(theme.accent))
-                                                    .child(if plugin.builtin {
-                                                        format!("内置 · v{}", plugin.version)
-                                                    } else {
-                                                        format!("外部 · v{}", plugin.version)
-                                                    }),
-                                            ),
-                                    )
-                                    .child(
-                                        div()
-                                            .text_size(px(11.0))
-                                            .text_color(rgb(theme.text_muted))
-                                            .child(plugin.description.clone()),
-                                    ),
-                            )
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .gap(px(6.0))
-                                    .child(if has_cmd && enabled {
-                                        div()
-                                            .id(("plugin-run", idx))
-                                            .px(px(8.0))
-                                            .py(px(3.0))
-                                            .rounded(px(4.0))
-                                            .border_1()
-                                            .border_color(rgb(theme.accent))
-                                            .text_size(px(11.0))
-                                            .text_color(rgb(theme.accent))
-                                            .cursor_pointer()
-                                            .on_mouse_down(
-                                                MouseButton::Left,
-                                                cx.listener(move |this, _ev, _window, cx| {
-                                                    this.run_plugin_async(run_plugin.clone(), cx);
-                                                }),
-                                            )
-                                            .child("运行")
-                                    } else {
-                                        div().id(("plugin-run-empty", idx))
-                                    })
-                                    .child(
-                                        div()
-                                            .id(("plugin-toggle", idx))
-                                            .px(px(9.0))
-                                            .py(px(3.0))
-                                            .rounded(px(4.0))
-                                            .bg(rgb(if enabled { theme.accent } else { theme.bg_hover }))
-                                            .text_size(px(11.0))
-                                            .text_color(rgb(if enabled { 0xffffff } else { theme.text_muted }))
-                                            .cursor_pointer()
-                                            .on_mouse_down(
-                                                MouseButton::Left,
-                                                cx.listener(move |this, _ev, _window, cx| {
-                                                    this.toggle_plugin(&pid, cx);
-                                                }),
-                                            )
-                                            .child(if enabled { "已启用" } else { "已禁用" }),
-                                    ),
-                            ),
-                    );
-                }
-
-                div()
-                    .h_full()
-                    .flex()
-                    .flex_col()
-                    .gap(px(8.0))
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .child(
-                                div()
-                                    .text_size(px(11.0))
-                                    .text_color(rgb(theme.text_muted))
-                                    .child(format!("外部插件目录：{}", external_plugins_dir().display())),
-                            )
-                            .child(
-                                div()
-                                    .id("reload-plugins-btn")
-                                    .px(px(8.0))
-                                    .py(px(3.0))
-                                    .rounded(px(4.0))
-                                    .border_1()
-                                    .border_color(rgb(theme.border))
-                                    .text_xs()
-                                    .cursor_pointer()
-                                    .on_mouse_down(
-                                        MouseButton::Left,
-                                        cx.listener(|this, _ev, _window, cx| {
-                                            this.reload_plugins(cx);
-                                        }),
-                                    )
-                                    .child(t(locale, "Refresh")),
-                            ),
-                    )
-                    .child(list)
-            }
-            SettingsSection::Mcp => {
-                let running = self.mcp_handle.is_some();
-                let url = format!("http://{}:{}/mcp", self.settings.mcp.host, self.settings.mcp.port);
-                let snippet = format!(
-                    "{{\n  \"mcpServers\": {{\n    \"hypershell-gpui\": {{\n      \"serverUrl\": \"{url}\",\n      \"headers\": {{ \"Authorization\": \"Bearer {}\" }}\n    }}\n  }}\n}}",
-                    self.settings.mcp.token
-                );
-                let snippet_for_copy = snippet.clone();
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(10.0))
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .gap(px(8.0))
-                                    .child(
-                                        div()
-                                            .w(px(8.0))
-                                            .h(px(8.0))
-                                            .rounded_full()
-                                            .bg(rgb(if running { theme.success } else { theme.text_muted })),
-                                    )
-                                    .child(div().text_xs().font_weight(FontWeight::SEMIBOLD).child(
-                                        if running {
-                                            format!("{} · {url}", t(locale, "Running"))
-                                        } else {
-                                            t(locale, "Stopped").into()
-                                        },
-                                    )),
-                            )
-                            .child(
-                                div()
-                                    .id("mcp-toggle-btn")
-                                    .px(px(10.0))
-                                    .py(px(4.0))
-                                    .rounded(px(5.0))
-                                    .bg(rgb(if running { theme.danger } else { theme.accent }))
-                                    .text_xs()
-                                    .text_color(rgb(0xffffff))
-                                    .cursor_pointer()
-                                    .on_mouse_down(
-                                        MouseButton::Left,
-                                        cx.listener(|this, _ev, _window, cx| {
-                                            this.toggle_mcp_server(cx);
-                                        }),
-                                    )
-                                    .child(if running { t(locale, "Stop") } else { t(locale, "Start") }),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .p(px(10.0))
-                            .rounded(px(6.0))
-                            .bg(rgb(theme.bg_canvas))
-                            .border_1()
-                            .border_color(rgb(theme.border))
-                            .text_size(px(11.0))
-                            .text_color(rgb(theme.text_secondary))
-                            .child(snippet),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(8.0))
-                            .child(
-                                div()
-                                    .id("mcp-copy-cfg")
-                                    .px(px(10.0))
-                                    .py(px(5.0))
-                                    .rounded(px(5.0))
-                                    .bg(rgb(theme.accent))
-                                    .text_xs()
-                                    .text_color(rgb(0xffffff))
-                                    .flex()
-                                    .items_center()
-                                    .gap(px(5.0))
-                                    .cursor_pointer()
-                                    .on_mouse_down(
-                                        MouseButton::Left,
-                                        cx.listener(move |this, _ev, _window, cx| {
-                                            if let Ok(mut cb) = arboard::Clipboard::new() {
-                                                let _ = cb.set_text(snippet_for_copy.clone());
-                                                this.status_message = t(locale, "Copied").into();
-                                                cx.notify();
-                                            }
-                                        }),
-                                    )
-                                    .child(icon(ICON_COPY, 12.0, 0xffffff))
-                                    .child(t(locale, "Copy Config")),
-                            )
-                            .child(
-                                div()
-                                    .id("mcp-open-logs")
-                                    .px(px(10.0))
-                                    .py(px(5.0))
-                                    .rounded(px(5.0))
-                                    .border_1()
-                                    .border_color(rgb(theme.border))
-                                    .text_xs()
-                                    .text_color(rgb(theme.text_primary))
-                                    .cursor_pointer()
-                                    .on_mouse_down(
-                                        MouseButton::Left,
-                                        cx.listener(|this, _ev, _window, cx| {
-                                            this.modal = ActiveModal::None;
-                                            this.open_singleton_tab(
-                                                SessionKind::Logs,
-                                                "System Logs",
-                                                ICON_LOGS,
-                                                cx,
-                                            );
-                                        }),
-                                    )
-                                    .child(t(locale, "System Logs")),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(11.0))
-                            .text_color(rgb(theme.text_muted))
-                            .child("无界面后台模式：hypershell-gpui.exe --mcp-only"),
-                    )
-            }
-            SettingsSection::About => div()
-                .flex()
-                .flex_col()
-                .gap(px(8.0))
-                .text_xs()
-                .child(
-                    div()
-                        .text_sm()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child("HyperShell Native Rust + GPUI v0.4.0"),
-                )
-                .child(div().text_color(rgb(theme.text_secondary)).child(
-                    "Open-source stack: gpui 0.2.2 · alacritty_terminal · portable-pty · russh · russh-sftp · rusqlite · axum · clap",
-                ))
-                .child(
-                    div()
-                        .text_color(rgb(theme.text_muted))
-                        .child(format!("SQLite DB: {}", db_path().display())),
-                ),
         };
 
         div()
@@ -978,5 +483,541 @@ impl HyperShellWorkspace {
             )
             .child(input.clone())
             .child(results)
+    }
+
+    fn render_settings_general(
+        &self,
+        theme: &AppTheme,
+        locale: Locale,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(14.0))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(2.0))
+                            .child(div().text_xs().font_weight(FontWeight::MEDIUM).child("语言 / Language"))
+                            .child(
+                                div()
+                                    .text_size(px(11.0))
+                                    .text_color(rgb(theme.text_muted))
+                                    .child("选择 HyperShell 的界面语言"),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .id("set-lang-toggle")
+                            .px(px(12.0))
+                            .py(px(5.0))
+                            .rounded(px(6.0))
+                            .bg(rgb(theme.bg_canvas))
+                            .border_1()
+                            .border_color(rgb(theme.border))
+                            .text_xs()
+                            .cursor_pointer()
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(|this, _ev, _window, cx| {
+                                    this.toggle_locale(cx);
+                                }),
+                            )
+                            .child(match locale {
+                                Locale::ZhCn => "简体中文",
+                                Locale::En => "English",
+                            }),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(2.0))
+                            .child(div().text_xs().font_weight(FontWeight::MEDIUM).child("外观明暗切换"))
+                            .child(
+                                div()
+                                    .text_size(px(11.0))
+                                    .text_color(rgb(theme.text_muted))
+                                    .child("快速在深色与浅色主题之间切换"),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .id("set-darklight-btn")
+                            .px(px(12.0))
+                            .py(px(5.0))
+                            .rounded(px(6.0))
+                            .bg(rgb(theme.bg_canvas))
+                            .border_1()
+                            .border_color(rgb(theme.border))
+                            .text_xs()
+                            .cursor_pointer()
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(|this, _ev, _window, cx| {
+                                    this.toggle_dark_light(cx);
+                                }),
+                            )
+                            .child(match theme.variant {
+                                ThemeVariant::Light => "浅色 (Light)",
+                                ThemeVariant::Dark => "深色 (Dark)",
+                            }),
+                    ),
+            )
+    }
+
+    fn render_settings_appearance(&self, theme: &AppTheme, cx: &mut Context<Self>) -> Div {
+        let mut dark_grid = div().flex().flex_wrap().gap(px(8.0));
+        let mut light_grid = div().flex().flex_wrap().gap(px(8.0));
+        for (idx, item) in all_themes().iter().enumerate() {
+            let tid = item.id;
+            let selected = self.settings.theme == item.id;
+            let card = div()
+                .id(("theme-card", idx))
+                .w(px(176.0))
+                .px(px(10.0))
+                .py(px(8.0))
+                .rounded(px(6.0))
+                .border_1()
+                .border_color(rgb(if selected { theme.accent } else { theme.border }))
+                .bg(rgb(if selected { theme.bg_active } else { theme.bg_canvas }))
+                .flex()
+                .items_center()
+                .gap(px(8.0))
+                .cursor_pointer()
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |this, _ev, _window, cx| {
+                        this.set_theme(tid, cx);
+                    }),
+                )
+                .child(
+                    div()
+                        .w(px(12.0))
+                        .h(px(12.0))
+                        .rounded_full()
+                        .bg(rgb(item.bg_canvas))
+                        .border_1()
+                        .border_color(rgb(item.accent)),
+                )
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(rgb(theme.text_primary))
+                        .child(item.label),
+                );
+            match item.variant {
+                ThemeVariant::Dark => dark_grid = dark_grid.child(card),
+                ThemeVariant::Light => light_grid = light_grid.child(card),
+            }
+        }
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(12.0))
+            .child(div().text_xs().text_color(rgb(theme.text_muted)).child("深色 / Dark"))
+            .child(dark_grid)
+            .child(div().text_xs().text_color(rgb(theme.text_muted)).child("浅色 / Light"))
+            .child(light_grid)
+    }
+
+    fn render_settings_terminal(&self, theme: &AppTheme, cx: &mut Context<Self>) -> Div {
+        let fs = self.settings.font_size;
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(12.0))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .child(div().text_xs().child("字体大小 / Font Size"))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(8.0))
+                            .child(
+                                div()
+                                    .id("font-dec")
+                                    .px(px(10.0))
+                                    .py(px(4.0))
+                                    .rounded(px(5.0))
+                                    .border_1()
+                                    .border_color(rgb(theme.border))
+                                    .cursor_pointer()
+                                    .on_mouse_down(
+                                        MouseButton::Left,
+                                        cx.listener(|this, _ev, _window, cx| {
+                                            this.settings.font_size =
+                                                (this.settings.font_size - 1.0).max(10.0);
+                                            this.persist_settings();
+                                            cx.notify();
+                                        }),
+                                    )
+                                    .child("-"),
+                            )
+                            .child(div().text_xs().child(format!("{fs:.0} px")))
+                            .child(
+                                div()
+                                    .id("font-inc")
+                                    .px(px(10.0))
+                                    .py(px(4.0))
+                                    .rounded(px(5.0))
+                                    .border_1()
+                                    .border_color(rgb(theme.border))
+                                    .cursor_pointer()
+                                    .on_mouse_down(
+                                        MouseButton::Left,
+                                        cx.listener(|this, _ev, _window, cx| {
+                                            this.settings.font_size =
+                                                (this.settings.font_size + 1.0).min(24.0);
+                                            this.persist_settings();
+                                            cx.notify();
+                                        }),
+                                    )
+                                    .child("+"),
+                            ),
+                    ),
+            )
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(rgb(theme.text_muted))
+                    .child("自动优先使用 Nerd Font（CaskaydiaMono Nerd Font Mono）+ Microsoft YaHei UI 中文字体回退。"),
+            )
+    }
+
+    fn render_settings_plugins(
+        &self,
+        theme: &AppTheme,
+        locale: Locale,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let mut list = div()
+            .id("plugins-scroll")
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .gap(px(6.0))
+            .overflow_y_scroll();
+
+        for (idx, plugin) in self.plugins.iter().enumerate() {
+            let pid = plugin.id.clone();
+            let enabled = self.is_plugin_enabled(&plugin.id);
+            let run_plugin = plugin.clone();
+            let has_cmd = plugin.command.is_some();
+            list = list.child(
+                div()
+                    .id(("plugin-row", idx))
+                    .px(px(10.0))
+                    .py(px(8.0))
+                    .rounded(px(6.0))
+                    .bg(rgb(theme.bg_canvas))
+                    .border_1()
+                    .border_color(rgb(theme.border))
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(8.0))
+                    .child(
+                        div()
+                            .min_w_0()
+                            .flex_1()
+                            .flex()
+                            .flex_col()
+                            .gap(px(2.0))
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(6.0))
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .text_color(rgb(theme.text_primary))
+                                            .child(plugin.name.clone()),
+                                    )
+                                    .child(
+                                        div()
+                                            .px(px(5.0))
+                                            .py(px(1.0))
+                                            .rounded(px(3.0))
+                                            .bg(rgb(theme.bg_active))
+                                            .text_size(px(10.0))
+                                            .text_color(rgb(theme.accent))
+                                            .child(if plugin.builtin {
+                                                format!("内置 · v{}", plugin.version)
+                                            } else {
+                                                format!("外部 · v{}", plugin.version)
+                                            }),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(11.0))
+                                    .text_color(rgb(theme.text_muted))
+                                    .child(plugin.description.clone()),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(6.0))
+                            .child(if has_cmd && enabled {
+                                div()
+                                    .id(("plugin-run", idx))
+                                    .px(px(8.0))
+                                    .py(px(3.0))
+                                    .rounded(px(4.0))
+                                    .border_1()
+                                    .border_color(rgb(theme.accent))
+                                    .text_size(px(11.0))
+                                    .text_color(rgb(theme.accent))
+                                    .cursor_pointer()
+                                    .on_mouse_down(
+                                        MouseButton::Left,
+                                        cx.listener(move |this, _ev, _window, cx| {
+                                            this.run_plugin_async(run_plugin.clone(), cx);
+                                        }),
+                                    )
+                                    .child("运行")
+                            } else {
+                                div().id(("plugin-run-empty", idx))
+                            })
+                            .child(
+                                div()
+                                    .id(("plugin-toggle", idx))
+                                    .px(px(9.0))
+                                    .py(px(3.0))
+                                    .rounded(px(4.0))
+                                    .bg(rgb(if enabled { theme.accent } else { theme.bg_hover }))
+                                    .text_size(px(11.0))
+                                    .text_color(rgb(if enabled { 0xffffff } else { theme.text_muted }))
+                                    .cursor_pointer()
+                                    .on_mouse_down(
+                                        MouseButton::Left,
+                                        cx.listener(move |this, _ev, _window, cx| {
+                                            this.toggle_plugin(&pid, cx);
+                                        }),
+                                    )
+                                    .child(if enabled { "已启用" } else { "已禁用" }),
+                            ),
+                    ),
+            );
+        }
+
+        div()
+            .h_full()
+            .flex()
+            .flex_col()
+            .gap(px(8.0))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .child(
+                        div()
+                            .text_size(px(11.0))
+                            .text_color(rgb(theme.text_muted))
+                            .child(format!("外部插件目录：{}", external_plugins_dir().display())),
+                    )
+                    .child(
+                        div()
+                            .id("reload-plugins-btn")
+                            .px(px(8.0))
+                            .py(px(3.0))
+                            .rounded(px(4.0))
+                            .border_1()
+                            .border_color(rgb(theme.border))
+                            .text_xs()
+                            .cursor_pointer()
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(|this, _ev, _window, cx| {
+                                    this.reload_plugins(cx);
+                                }),
+                            )
+                            .child(t(locale, "Refresh")),
+                    ),
+            )
+            .child(list)
+    }
+
+    fn render_settings_mcp(
+        &self,
+        theme: &AppTheme,
+        locale: Locale,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let running = self.mcp_handle.is_some();
+        let url = format!("http://{}:{}/mcp", self.settings.mcp.host, self.settings.mcp.port);
+        let snippet = format!(
+            "{{\n  \"mcpServers\": {{\n    \"hypershell-gpui\": {{\n      \"serverUrl\": \"{url}\",\n      \"headers\": {{ \"Authorization\": \"Bearer {}\" }}\n    }}\n  }}\n}}",
+            self.settings.mcp.token
+        );
+        let snippet_for_copy = snippet.clone();
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(10.0))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(8.0))
+                            .child(
+                                div()
+                                    .w(px(8.0))
+                                    .h(px(8.0))
+                                    .rounded_full()
+                                    .bg(rgb(if running { theme.success } else { theme.text_muted })),
+                            )
+                            .child(div().text_xs().font_weight(FontWeight::SEMIBOLD).child(
+                                if running {
+                                    format!("{} · {url}", t(locale, "Running"))
+                                } else {
+                                    t(locale, "Stopped").into()
+                                },
+                            )),
+                    )
+                    .child(
+                        div()
+                            .id("mcp-toggle-btn")
+                            .px(px(10.0))
+                            .py(px(4.0))
+                            .rounded(px(5.0))
+                            .bg(rgb(if running { theme.danger } else { theme.accent }))
+                            .text_xs()
+                            .text_color(rgb(0xffffff))
+                            .cursor_pointer()
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(|this, _ev, _window, cx| {
+                                    this.toggle_mcp_server(cx);
+                                }),
+                            )
+                            .child(if running { t(locale, "Stop") } else { t(locale, "Start") }),
+                    ),
+            )
+            .child(
+                div()
+                    .p(px(10.0))
+                    .rounded(px(6.0))
+                    .bg(rgb(theme.bg_canvas))
+                    .border_1()
+                    .border_color(rgb(theme.border))
+                    .text_size(px(11.0))
+                    .text_color(rgb(theme.text_secondary))
+                    .child(snippet),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.0))
+                    .child(
+                        div()
+                            .id("mcp-copy-cfg")
+                            .px(px(10.0))
+                            .py(px(5.0))
+                            .rounded(px(5.0))
+                            .bg(rgb(theme.accent))
+                            .text_xs()
+                            .text_color(rgb(0xffffff))
+                            .flex()
+                            .items_center()
+                            .gap(px(5.0))
+                            .cursor_pointer()
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(move |this, _ev, _window, cx| {
+                                    if let Ok(mut cb) = arboard::Clipboard::new() {
+                                        let _ = cb.set_text(snippet_for_copy.clone());
+                                        this.status_message = t(locale, "Copied").into();
+                                        cx.notify();
+                                    }
+                                }),
+                            )
+                            .child(icon(ICON_COPY, 12.0, 0xffffff))
+                            .child(t(locale, "Copy Config")),
+                    )
+                    .child(
+                        div()
+                            .id("mcp-open-logs")
+                            .px(px(10.0))
+                            .py(px(5.0))
+                            .rounded(px(5.0))
+                            .border_1()
+                            .border_color(rgb(theme.border))
+                            .text_xs()
+                            .text_color(rgb(theme.text_primary))
+                            .cursor_pointer()
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(|this, _ev, _window, cx| {
+                                    this.modal = ActiveModal::None;
+                                    this.open_singleton_tab(
+                                        SessionKind::Logs,
+                                        "System Logs",
+                                        ICON_LOGS,
+                                        cx,
+                                    );
+                                }),
+                            )
+                            .child(t(locale, "System Logs")),
+                    ),
+            )
+            .child(
+                div()
+                    .text_size(px(11.0))
+                    .text_color(rgb(theme.text_muted))
+                    .child("无界面后台模式：hypershell-gpui.exe --mcp-only"),
+            )
+    }
+
+    fn render_settings_about(&self, theme: &AppTheme) -> Div {
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(8.0))
+            .text_xs()
+            .child(
+                div()
+                    .text_sm()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child("HyperShell Native Rust + GPUI v0.4.0"),
+            )
+            .child(div().text_color(rgb(theme.text_secondary)).child(
+                "Open-source stack: gpui 0.2.2 · alacritty_terminal · portable-pty · russh · russh-sftp · rusqlite · axum · clap",
+            ))
+            .child(
+                div()
+                    .text_color(rgb(theme.text_muted))
+                    .child(format!("SQLite DB: {}", db_path().display())),
+            )
     }
 }
