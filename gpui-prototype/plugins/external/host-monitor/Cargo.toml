@@ -1,0 +1,12 @@
+[package]
+name = "hypershell-plugin-host-monitor"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+hypershell-core = { path = "../../../crates/core" }
+hypershell-plugin-api = { path = "../../../crates/plugin-api" }
+hypershell-ssh = { path = "../../../crates/ssh" }
+serde.workspace = true
+serde_json.workspace = true

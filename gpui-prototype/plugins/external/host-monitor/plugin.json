@@ -1,0 +1,7 @@
+{
+  "id": "org.hypershell.host-monitor",
+  "name": "主机性能监控",
+  "version": "0.4.0",
+  "description": "多主机实时 CPU / 内存 / 磁盘 / 负载监控（支持定时刷新与暂停）",
+  "builtin": false
+}

@@ -1,0 +1,9 @@
+[package]
+name = "hypershell-plugin-tunnels"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+hypershell-plugin-api = { path = "../../../crates/plugin-api" }
+hypershell-ssh = { path = "../../../crates/ssh" }
+serde_json.workspace = true

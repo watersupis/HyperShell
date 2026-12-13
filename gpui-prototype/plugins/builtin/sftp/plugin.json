@@ -1,0 +1,7 @@
+{
+  "id": "sftp",
+  "name": "SFTP 文件管理",
+  "version": "0.4.0",
+  "description": "基于 russh-sftp 的持久连接池双栏文件管理器（支持独立启动与右键菜单）",
+  "builtin": true
+}

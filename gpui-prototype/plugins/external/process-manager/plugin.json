@@ -1,0 +1,7 @@
+{
+  "id": "org.hypershell.process-manager",
+  "name": "进程与端口管理",
+  "version": "0.4.0",
+  "description": "远程进程目录查看、端口占用分析、定位与信号终止",
+  "builtin": false
+}

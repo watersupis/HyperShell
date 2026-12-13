@@ -1,0 +1,9 @@
+[package]
+name = "hypershell-plugin-mcp"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+hypershell-mcp = { path = "../../../crates/mcp" }
+hypershell-plugin-api = { path = "../../../crates/plugin-api" }
+serde_json.workspace = true

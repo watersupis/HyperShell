@@ -6,5 +6,12 @@ edition.workspace = true
 [dependencies]
 anyhow.workspace = true
 hypershell-core = { path = "../core" }
+hypershell-plugin-api = { path = "../plugin-api" }
+hypershell-plugin-docker-manager = { path = "../../plugins/external/docker-manager" }
+hypershell-plugin-host-monitor = { path = "../../plugins/external/host-monitor" }
+hypershell-plugin-mcp = { path = "../../plugins/builtin/mcp" }
+hypershell-plugin-process-manager = { path = "../../plugins/external/process-manager" }
+hypershell-plugin-sftp = { path = "../../plugins/builtin/sftp" }
+hypershell-plugin-tunnels = { path = "../../plugins/builtin/tunnels" }
 serde.workspace = true
 serde_json.workspace = true

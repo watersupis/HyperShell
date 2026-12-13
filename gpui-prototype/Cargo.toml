@@ -2,11 +2,18 @@
 resolver = "3"
 members = [
     "crates/core",
+    "crates/plugin-api",
     "crates/storage",
-    "crates/plugins",
     "crates/terminal",
     "crates/ssh",
     "crates/mcp",
+    "plugins/builtin/sftp",
+    "plugins/builtin/tunnels",
+    "plugins/builtin/mcp",
+    "plugins/external/host-monitor",
+    "plugins/external/process-manager",
+    "plugins/external/docker-manager",
+    "crates/plugins",
     "crates/ui",
     "apps/hypershell-gpui",
 ]

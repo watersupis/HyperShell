@@ -1,4 +1,3 @@
-pub mod ops;
 pub mod sftp;
 pub mod tunnel;
 
@@ -14,11 +13,6 @@ use std::time::Duration;
 use tokio::runtime::Runtime;
 use tokio::sync::mpsc as tokio_mpsc;
 
-pub use ops::{
-    DockerContainer, HostMetrics, RemotePort, RemoteProcess, docker_action,
-    fetch_docker_containers, fetch_host_metrics, fetch_ports, fetch_process_cwd, fetch_processes,
-    kill_remote_process,
-};
 pub use sftp::{
     RemoteFileEntry, sftp_download_file, sftp_list_dir, sftp_mkdir, sftp_read_file, sftp_remove,
     sftp_upload_file, sftp_write_file,

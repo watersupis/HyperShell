@@ -15,17 +15,24 @@ use hypershell_core::{
     AppSettings, Locale, SavedSessionTab, SshHostEntry, SystemLogEntry, ThemeVariant,
     TunnelProfile, all_themes, t, theme_by_id,
 };
-use hypershell_mcp::{McpServerHandle, spawn_mcp_server_background};
 use hypershell_plugins::{
-    PluginDescriptor, list_all_plugins, run_external_plugin, scaffold_external_plugin,
+    PluginDescriptor,
+    docker_manager::{DockerContainer, docker_action, fetch_docker_containers},
+    host_monitor::{HostMetrics, fetch_host_metrics},
+    list_all_plugins,
+    mcp::{McpServerHandle, spawn_mcp_server_background},
+    process_manager::{
+        RemotePort, RemoteProcess, fetch_ports, fetch_process_cwd, fetch_processes,
+        kill_remote_process,
+    },
+    run_external_plugin, scaffold_external_plugin,
+    sftp::{
+        RemoteFileEntry, sftp_download_file, sftp_list_dir, sftp_mkdir, sftp_read_file,
+        sftp_remove, sftp_upload_file,
+    },
+    tunnels::{TunnelHandle, start_local_tunnel},
 };
-use hypershell_ssh::{
-    DockerContainer, HostMetrics, RemoteFileEntry, RemotePort, RemoteProcess, TunnelHandle,
-    docker_action, fetch_docker_containers, fetch_host_metrics, fetch_ports, fetch_process_cwd,
-    fetch_processes, kill_remote_process, sftp_download_file, sftp_list_dir, sftp_mkdir,
-    sftp_read_file, sftp_remove, sftp_upload_file, spawn_ssh_session,
-    start_local_tunnel,
-};
+use hypershell_ssh::spawn_ssh_session;
 use hypershell_storage::Storage;
 use hypershell_terminal::{
     LocalShellProfile, NativeTerminalView, TerminalOptions, detect_local_shells, spawn_local_pty,
