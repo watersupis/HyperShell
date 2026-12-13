@@ -156,9 +156,35 @@ pub struct AppSettings {
     #[serde(default)]
     pub enable_telnet: bool,
     #[serde(default = "default_true")]
-    pub sftp_show_hidden: bool,
+    pub credential_cache_enabled: bool,
+    #[serde(default = "default_cache_ttl")]
+    pub credential_cache_ttl_minutes: u32,
+    #[serde(default)]
+    pub auto_record_sessions: bool,
+    #[serde(default)]
+    pub idle_disconnect_minutes: u32,
+    #[serde(default = "default_line_height")]
+    pub line_height: f32,
+    #[serde(default = "default_true")]
+    pub cursor_blink: bool,
+    #[serde(default = "default_scrollback")]
+    pub scrollback_lines: usize,
     #[serde(default = "default_true")]
     pub copy_on_select: bool,
+    #[serde(default)]
+    pub sync_terminal_theme: bool,
+    #[serde(default = "default_true")]
+    pub sftp_show_hidden: bool,
+    #[serde(default = "default_true")]
+    pub sftp_allow_multiple: bool,
+    #[serde(default = "default_keepalive")]
+    pub sftp_keepalive_secs: u32,
+    #[serde(default = "default_true")]
+    pub sftp_auto_hide_transfers: bool,
+    #[serde(default = "default_file_concurrency")]
+    pub sftp_file_concurrency: u8,
+    #[serde(default = "default_chunk_threads")]
+    pub sftp_chunk_threads: u8,
     #[serde(default)]
     pub mcp: McpSettings,
     #[serde(default)]
@@ -167,6 +193,30 @@ pub struct AppSettings {
     pub hidden_local_shells: Vec<String>,
     #[serde(default)]
     pub saved_sessions: Vec<SavedSessionTab>,
+}
+
+fn default_cache_ttl() -> u32 {
+    30
+}
+
+fn default_line_height() -> f32 {
+    1.25
+}
+
+fn default_scrollback() -> usize {
+    10_000
+}
+
+fn default_keepalive() -> u32 {
+    30
+}
+
+fn default_file_concurrency() -> u8 {
+    3
+}
+
+fn default_chunk_threads() -> u8 {
+    2
 }
 
 impl Default for AppSettings {
@@ -183,8 +233,21 @@ impl Default for AppSettings {
             show_running_program_in_tab: true,
             confirm_on_close: true,
             enable_telnet: false,
-            sftp_show_hidden: true,
+            credential_cache_enabled: true,
+            credential_cache_ttl_minutes: default_cache_ttl(),
+            auto_record_sessions: false,
+            idle_disconnect_minutes: 0,
+            line_height: default_line_height(),
+            cursor_blink: true,
+            scrollback_lines: default_scrollback(),
             copy_on_select: true,
+            sync_terminal_theme: false,
+            sftp_show_hidden: true,
+            sftp_allow_multiple: true,
+            sftp_keepalive_secs: default_keepalive(),
+            sftp_auto_hide_transfers: true,
+            sftp_file_concurrency: default_file_concurrency(),
+            sftp_chunk_threads: default_chunk_threads(),
             mcp: McpSettings::default(),
             disabled_plugins: Vec::new(),
             hidden_local_shells: Vec::new(),

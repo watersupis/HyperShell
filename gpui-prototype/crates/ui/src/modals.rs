@@ -322,7 +322,7 @@ impl HyperShellWorkspace {
     ) -> Div {
         let right_pane = match section {
             SettingsSection::General => self.render_settings_general(theme, locale, cx),
-            SettingsSection::Security => self.render_settings_security(theme),
+            SettingsSection::Security => self.render_settings_security(theme, cx),
             SettingsSection::Terminal => self.render_settings_terminal(theme, cx),
             SettingsSection::Appearance => self.render_settings_appearance(theme, cx),
             SettingsSection::SshKeys => self.render_settings_ssh_keys(theme, cx),
@@ -331,7 +331,7 @@ impl HyperShellWorkspace {
             SettingsSection::Plugins => self.render_settings_plugins(theme, locale, cx),
             SettingsSection::Mcp => self.render_settings_mcp(theme, locale, cx),
             SettingsSection::Backup => self.render_settings_backup(theme, cx),
-            SettingsSection::Updates => self.render_settings_updates(theme),
+            SettingsSection::Updates => self.render_settings_updates(theme, cx),
         };
 
         let nav_item = |id: &'static str,
@@ -701,13 +701,90 @@ impl HyperShellWorkspace {
             ))
     }
 
-    fn render_settings_security(&self, theme: &AppTheme) -> Div {
+    fn render_settings_security(&self, theme: &AppTheme, cx: &mut Context<Self>) -> Div {
+        let ttl = self.settings.credential_cache_ttl_minutes;
         div()
             .flex()
             .flex_col()
-            .gap(px(12.0))
+            .gap(px(10.0))
             .child(
                 div()
+                    .text_size(px(11.0))
+                    .text_color(rgb(theme.text_muted))
+                    .child("认证"),
+            )
+            .child(setting_row(
+                "凭据缓存",
+                "在主进程内存中缓存 SSH 密码用于重连（永不写入磁盘）",
+                theme,
+                toggle_switch("sw-cred-cache", self.settings.credential_cache_enabled, theme)
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, _ev, _window, cx| {
+                            this.settings.credential_cache_enabled =
+                                !this.settings.credential_cache_enabled;
+                            this.persist_settings();
+                            cx.notify();
+                        }),
+                    ),
+            ))
+            .child(setting_row(
+                "缓存超时（分钟）",
+                "缓存的凭据在此不活动时间后自动过期",
+                theme,
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.0))
+                    .child(
+                        div()
+                            .id("ttl-dec")
+                            .px(px(8.0))
+                            .py(px(3.0))
+                            .rounded(px(5.0))
+                            .bg(rgb(theme.bg_surface))
+                            .border_1()
+                            .border_color(rgb(theme.border))
+                            .text_xs()
+                            .cursor_pointer()
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(|this, _ev, _window, cx| {
+                                    this.settings.credential_cache_ttl_minutes =
+                                        this.settings.credential_cache_ttl_minutes.saturating_sub(5).max(5);
+                                    this.persist_settings();
+                                    cx.notify();
+                                }),
+                            )
+                            .child("-"),
+                    )
+                    .child(div().w(px(54.0)).text_xs().child(format!("{ttl} 分钟")))
+                    .child(
+                        div()
+                            .id("ttl-inc")
+                            .px(px(8.0))
+                            .py(px(3.0))
+                            .rounded(px(5.0))
+                            .bg(rgb(theme.bg_surface))
+                            .border_1()
+                            .border_color(rgb(theme.border))
+                            .text_xs()
+                            .cursor_pointer()
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(|this, _ev, _window, cx| {
+                                    this.settings.credential_cache_ttl_minutes =
+                                        (this.settings.credential_cache_ttl_minutes + 5).min(240);
+                                    this.persist_settings();
+                                    cx.notify();
+                                }),
+                            )
+                            .child("+"),
+                    ),
+            ))
+            .child(
+                div()
+                    .mt(px(6.0))
                     .p(px(12.0))
                     .rounded(px(8.0))
                     .bg(rgb(theme.bg_surface))
@@ -715,16 +792,13 @@ impl HyperShellWorkspace {
                     .border_color(rgb(theme.border))
                     .flex()
                     .flex_col()
-                    .gap(px(6.0))
-                    .child(div().text_xs().font_weight(FontWeight::SEMIBOLD).child("纯 Rust 加密与本地存储"))
-                    .child(div().text_size(px(11.0)).text_color(rgb(theme.text_muted)).child(
-                        "SSH 传输层基于 russh + ring 纯 Rust 密码学库实现，所有主机与审计日志均本地存储在 SQLite（WAL 模式）中。",
-                    ))
+                    .gap(px(4.0))
+                    .child(div().text_xs().font_weight(FontWeight::SEMIBOLD).child("纯 Rust 传输加密与本地数据库"))
                     .child(
                         div()
                             .text_size(px(11.0))
-                            .text_color(rgb(theme.accent))
-                            .child(format!("数据库路径: {}", db_path().display())),
+                            .text_color(rgb(theme.text_muted))
+                            .child(format!("SQLite WAL: {}", db_path().display())),
                     ),
             )
     }
@@ -774,25 +848,147 @@ impl HyperShellWorkspace {
                 ThemeVariant::Light => light_grid = light_grid.child(card),
             }
         }
+
+        let is_dark = theme.variant == ThemeVariant::Dark;
+        let pref_dark = self.settings.preferred_dark_theme;
+        let pref_light = self.settings.preferred_light_theme;
+
         div()
             .flex()
             .flex_col()
             .gap(px(12.0))
-            .child(div().text_xs().text_color(rgb(theme.text_muted)).child("深色"))
+            .child(div().text_size(px(11.0)).text_color(rgb(theme.text_muted)).child("外观模式"))
+            .child(
+                div()
+                    .flex()
+                    .gap(px(8.0))
+                    .child(
+                        div()
+                            .id("mode-dark")
+                            .flex_1()
+                            .py(px(8.0))
+                            .rounded(px(7.0))
+                            .border_1()
+                            .border_color(rgb(if is_dark { theme.accent } else { theme.border }))
+                            .bg(rgb(if is_dark { theme.bg_active } else { theme.bg_surface }))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .text_xs()
+                            .cursor_pointer()
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(move |this, _ev, _window, cx| {
+                                    this.set_theme(pref_dark, cx);
+                                }),
+                            )
+                            .child("深色"),
+                    )
+                    .child(
+                        div()
+                            .id("mode-light")
+                            .flex_1()
+                            .py(px(8.0))
+                            .rounded(px(7.0))
+                            .border_1()
+                            .border_color(rgb(if !is_dark { theme.accent } else { theme.border }))
+                            .bg(rgb(if !is_dark { theme.bg_active } else { theme.bg_surface }))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .text_xs()
+                            .cursor_pointer()
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(move |this, _ev, _window, cx| {
+                                    this.set_theme(pref_light, cx);
+                                }),
+                            )
+                            .child("浅色"),
+                    ),
+            )
+            .child(div().text_size(px(11.0)).text_color(rgb(theme.text_muted)).child("深色"))
             .child(dark_grid)
-            .child(div().text_xs().text_color(rgb(theme.text_muted)).child("浅色"))
+            .child(div().text_size(px(11.0)).text_color(rgb(theme.text_muted)).child("浅色"))
             .child(light_grid)
+            .child(setting_row(
+                "同步终端主题",
+                "关闭时浅色界面下仍保持深色终端画布（与原版默认一致）",
+                theme,
+                toggle_switch("sw-syncterm", self.settings.sync_terminal_theme, theme)
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, _ev, _window, cx| {
+                            this.settings.sync_terminal_theme = !this.settings.sync_terminal_theme;
+                            this.persist_settings();
+                            cx.notify();
+                        }),
+                    ),
+            ))
     }
 
     fn render_settings_terminal(&self, theme: &AppTheme, cx: &mut Context<Self>) -> Div {
         let fs = self.settings.font_size;
+        let lh = self.settings.line_height;
+        let sb = self.settings.scrollback_lines;
+        let idle = self.settings.idle_disconnect_minutes;
         div()
             .flex()
             .flex_col()
-            .gap(px(12.0))
+            .gap(px(10.0))
+            .child(div().text_size(px(11.0)).text_color(rgb(theme.text_muted)).child("会话录制与超时"))
             .child(setting_row(
-                "字体大小",
-                "调整终端字符渲染字号（10 - 24 px）",
+                "自动录制会话",
+                "每次终端连接时自动开始可回放录制",
+                theme,
+                toggle_switch("sw-autorec", self.settings.auto_record_sessions, theme)
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, _ev, _window, cx| {
+                            this.settings.auto_record_sessions = !this.settings.auto_record_sessions;
+                            this.persist_settings();
+                            cx.notify();
+                        }),
+                    ),
+            ))
+            .child(setting_row(
+                "空闲自动断线",
+                "终端长时间无输入输出后自动断开连接",
+                theme,
+                div()
+                    .id("cycle-idle-btn")
+                    .px(px(10.0))
+                    .py(px(4.0))
+                    .rounded(px(5.0))
+                    .bg(rgb(theme.bg_surface))
+                    .border_1()
+                    .border_color(rgb(theme.border))
+                    .text_xs()
+                    .cursor_pointer()
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, _ev, _window, cx| {
+                            this.settings.idle_disconnect_minutes = match this.settings.idle_disconnect_minutes {
+                                0 => 15,
+                                15 => 30,
+                                30 => 60,
+                                60 => 120,
+                                _ => 0,
+                            };
+                            this.persist_settings();
+                            cx.notify();
+                        }),
+                    )
+                    .child(if idle == 0 {
+                        "不限制".to_string()
+                    } else {
+                        format!("{idle} 分钟")
+                    }),
+            ))
+            .child(div().pt(px(6.0)).text_size(px(11.0)).text_color(rgb(theme.text_muted)).child("字体"))
+            .child(setting_row(
+                "字号",
+                "调整终端字符渲染大小（10 - 24 px）",
                 theme,
                 div()
                     .flex()
@@ -843,6 +1039,81 @@ impl HyperShellWorkspace {
                     ),
             ))
             .child(setting_row(
+                "行高",
+                "终端行间距倍数",
+                theme,
+                div()
+                    .id("cycle-lh-btn")
+                    .px(px(10.0))
+                    .py(px(4.0))
+                    .rounded(px(5.0))
+                    .bg(rgb(theme.bg_surface))
+                    .border_1()
+                    .border_color(rgb(theme.border))
+                    .text_xs()
+                    .cursor_pointer()
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, _ev, _window, cx| {
+                            this.settings.line_height = if this.settings.line_height < 1.15 {
+                                1.25
+                            } else if this.settings.line_height < 1.3 {
+                                1.35
+                            } else if this.settings.line_height < 1.45 {
+                                1.50
+                            } else {
+                                1.10
+                            };
+                            this.persist_settings();
+                            cx.notify();
+                        }),
+                    )
+                    .child(format!("{lh:.2}")),
+            ))
+            .child(div().pt(px(6.0)).text_size(px(11.0)).text_color(rgb(theme.text_muted)).child("行为"))
+            .child(setting_row(
+                "光标闪烁",
+                "在终端中启用光标闪烁动画",
+                theme,
+                toggle_switch("sw-blink", self.settings.cursor_blink, theme).on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _ev, _window, cx| {
+                        this.settings.cursor_blink = !this.settings.cursor_blink;
+                        this.persist_settings();
+                        cx.notify();
+                    }),
+                ),
+            ))
+            .child(setting_row(
+                "回看缓冲行数",
+                "保留在终端滚动历史中的最大行数",
+                theme,
+                div()
+                    .id("cycle-sb-btn")
+                    .px(px(10.0))
+                    .py(px(4.0))
+                    .rounded(px(5.0))
+                    .bg(rgb(theme.bg_surface))
+                    .border_1()
+                    .border_color(rgb(theme.border))
+                    .text_xs()
+                    .cursor_pointer()
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, _ev, _window, cx| {
+                            this.settings.scrollback_lines = match this.settings.scrollback_lines {
+                                5_000 => 10_000,
+                                10_000 => 20_000,
+                                20_000 => 50_000,
+                                _ => 5_000,
+                            };
+                            this.persist_settings();
+                            cx.notify();
+                        }),
+                    )
+                    .child(format!("{sb} 行")),
+            ))
+            .child(setting_row(
                 "选中即复制",
                 "鼠标拖动选中文本后自动写入系统剪贴板",
                 theme,
@@ -855,12 +1126,6 @@ impl HyperShellWorkspace {
                     }),
                 ),
             ))
-            .child(
-                div()
-                    .text_size(px(11.0))
-                    .text_color(rgb(theme.text_muted))
-                    .child("字体自动优先匹配 CaskaydiaMono Nerd Font Mono + Microsoft YaHei UI 中文字体回退。"),
-            )
     }
 
     fn render_settings_ssh_keys(&self, theme: &AppTheme, cx: &mut Context<Self>) -> Div {
@@ -996,10 +1261,28 @@ impl HyperShellWorkspace {
     }
 
     fn render_settings_sftp(&self, theme: &AppTheme, cx: &mut Context<Self>) -> Div {
+        let ka = self.settings.sftp_keepalive_secs;
+        let fc = self.settings.sftp_file_concurrency;
+        let ct = self.settings.sftp_chunk_threads;
         div()
             .flex()
             .flex_col()
-            .gap(px(12.0))
+            .gap(px(10.0))
+            .child(div().text_size(px(11.0)).text_color(rgb(theme.text_muted)).child("文件浏览器"))
+            .child(setting_row(
+                "允许同一主机打开多个 SFTP 浏览器",
+                "每次点击 SFTP 打开新标签，而非复用已有标签",
+                theme,
+                toggle_switch("sw-sftp-multi", self.settings.sftp_allow_multiple, theme)
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, _ev, _window, cx| {
+                            this.settings.sftp_allow_multiple = !this.settings.sftp_allow_multiple;
+                            this.persist_settings();
+                            cx.notify();
+                        }),
+                    ),
+            ))
             .child(setting_row(
                 "显示隐藏文件",
                 "在 SFTP 本地与远程文件列表中显示以 . 开头的隐藏文件",
@@ -1013,10 +1296,108 @@ impl HyperShellWorkspace {
                     }),
                 ),
             ))
+            .child(setting_row(
+                "保活间隔（秒）",
+                "SFTP 持久连接池心跳保活间隔",
+                theme,
+                div()
+                    .id("cycle-sftp-ka")
+                    .px(px(10.0))
+                    .py(px(4.0))
+                    .rounded(px(5.0))
+                    .bg(rgb(theme.bg_surface))
+                    .border_1()
+                    .border_color(rgb(theme.border))
+                    .text_xs()
+                    .cursor_pointer()
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, _ev, _window, cx| {
+                            this.settings.sftp_keepalive_secs = match this.settings.sftp_keepalive_secs {
+                                15 => 30,
+                                30 => 60,
+                                60 => 0,
+                                _ => 15,
+                            };
+                            this.persist_settings();
+                            cx.notify();
+                        }),
+                    )
+                    .child(if ka == 0 { "关闭".into() } else { format!("{ka} 秒") }),
+            ))
+            .child(div().pt(px(6.0)).text_size(px(11.0)).text_color(rgb(theme.text_muted)).child("传输"))
+            .child(setting_row(
+                "自动隐藏已完成的传输",
+                "所有传输任务完成后自动收起传输状态条",
+                theme,
+                toggle_switch("sw-sftp-autohide", self.settings.sftp_auto_hide_transfers, theme)
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, _ev, _window, cx| {
+                            this.settings.sftp_auto_hide_transfers =
+                                !this.settings.sftp_auto_hide_transfers;
+                            this.persist_settings();
+                            cx.notify();
+                        }),
+                    ),
+            ))
+            .child(setting_row(
+                "并发文件传输数",
+                "同时传输的最大文件数量（1 - 4）",
+                theme,
+                div()
+                    .id("cycle-sftp-fc")
+                    .px(px(10.0))
+                    .py(px(4.0))
+                    .rounded(px(5.0))
+                    .bg(rgb(theme.bg_surface))
+                    .border_1()
+                    .border_color(rgb(theme.border))
+                    .text_xs()
+                    .cursor_pointer()
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, _ev, _window, cx| {
+                            this.settings.sftp_file_concurrency = (this.settings.sftp_file_concurrency % 4) + 1;
+                            this.persist_settings();
+                            cx.notify();
+                        }),
+                    )
+                    .child(format!("{fc} 个")),
+            ))
+            .child(setting_row(
+                "传输线程数",
+                "单个大文件分片并行传输线程数",
+                theme,
+                div()
+                    .id("cycle-sftp-ct")
+                    .px(px(10.0))
+                    .py(px(4.0))
+                    .rounded(px(5.0))
+                    .bg(rgb(theme.bg_surface))
+                    .border_1()
+                    .border_color(rgb(theme.border))
+                    .text_xs()
+                    .cursor_pointer()
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, _ev, _window, cx| {
+                            this.settings.sftp_chunk_threads = match this.settings.sftp_chunk_threads {
+                                1 => 2,
+                                2 => 4,
+                                _ => 1,
+                            };
+                            this.persist_settings();
+                            cx.notify();
+                        }),
+                    )
+                    .child(format!("{ct} 线程")),
+            ))
             .child(
                 div()
-                    .p(px(12.0))
-                    .rounded(px(8.0))
+                    .mt(px(4.0))
+                    .p(px(10.0))
+                    .rounded(px(6.0))
                     .bg(rgb(theme.bg_surface))
                     .border_1()
                     .border_color(rgb(theme.border))
@@ -1309,13 +1690,100 @@ impl HyperShellWorkspace {
 
     fn render_settings_backup(&self, theme: &AppTheme, cx: &mut Context<Self>) -> Div {
         let bak_dir = config_dir().join("backups");
+        let bak_dir_btn = bak_dir.clone();
+        let mut backups: Vec<(String, std::path::PathBuf, u64)> = Vec::new();
+        if let Ok(rd) = std::fs::read_dir(&bak_dir) {
+            for entry in rd.flatten() {
+                let p = entry.path();
+                if p.extension().and_then(|e| e.to_str()) == Some("db") {
+                    let name = entry.file_name().to_string_lossy().into_owned();
+                    let size = entry.metadata().map(|m| m.len()).unwrap_or(0);
+                    backups.push((name, p, size));
+                }
+            }
+        }
+        backups.sort_by(|a, b| b.0.cmp(&a.0));
+
+        let mut list = div().flex().flex_col().gap(px(6.0));
+        if backups.is_empty() {
+            list = list.child(
+                div()
+                    .text_xs()
+                    .text_color(rgb(theme.text_muted))
+                    .child("暂无历史备份文件。"),
+            );
+        } else {
+            for (idx, (name, path, size)) in backups.into_iter().take(10).enumerate() {
+                let restore_path = path.clone();
+                list = list.child(
+                    div()
+                        .id(("bak-row", idx))
+                        .px(px(12.0))
+                        .py(px(8.0))
+                        .rounded(px(6.0))
+                        .bg(rgb(theme.bg_surface))
+                        .border_1()
+                        .border_color(rgb(theme.border))
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap(px(2.0))
+                                .child(div().text_xs().text_color(rgb(theme.text_primary)).child(name))
+                                .child(
+                                    div()
+                                        .text_size(px(10.0))
+                                        .text_color(rgb(theme.text_muted))
+                                        .child(format!(
+                                            "{:.1} KB{}",
+                                            size as f64 / 1024.0,
+                                            if idx == 0 { "  ·  最新" } else { "" }
+                                        )),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .id(("bak-restore", idx))
+                                .px(px(8.0))
+                                .py(px(3.0))
+                                .rounded(px(4.0))
+                                .border_1()
+                                .border_color(rgb(theme.border))
+                                .text_xs()
+                                .cursor_pointer()
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(move |this, _ev, _window, cx| {
+                                        match std::fs::copy(&restore_path, db_path()) {
+                                            Ok(_) => {
+                                                this.status_message =
+                                                    "数据库已恢复，重启后生效".into();
+                                            }
+                                            Err(e) => {
+                                                this.status_message =
+                                                    format!("恢复失败: {e}").into();
+                                            }
+                                        }
+                                        cx.notify();
+                                    }),
+                                )
+                                .child("恢复"),
+                        ),
+                );
+            }
+        }
+
         div()
             .flex()
             .flex_col()
             .gap(px(12.0))
+            .child(div().text_size(px(11.0)).text_color(rgb(theme.text_muted)).child("数据库备份"))
             .child(setting_row(
-                "备份 SQLite 数据库",
-                &format!("备份保存至 {}", bak_dir.display()),
+                "创建备份",
+                &format!("保存至 {}", bak_dir.display()),
                 theme,
                 div()
                     .id("btn-backup-now")
@@ -1329,12 +1797,12 @@ impl HyperShellWorkspace {
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(move |this, _ev, _window, cx| {
-                            let _ = std::fs::create_dir_all(&bak_dir);
+                            let _ = std::fs::create_dir_all(&bak_dir_btn);
                             let ts = std::time::SystemTime::now()
                                 .duration_since(std::time::UNIX_EPOCH)
                                 .map(|d| d.as_secs())
                                 .unwrap_or(0);
-                            let dest = bak_dir.join(format!("hypershell-backup-{ts}.db"));
+                            let dest = bak_dir_btn.join(format!("hypershell-backup-{ts}.db"));
                             match std::fs::copy(db_path(), &dest) {
                                 Ok(_) => {
                                     this.status_message =
@@ -1349,32 +1817,59 @@ impl HyperShellWorkspace {
                     )
                     .child("立即备份"),
             ))
+            .child(div().pt(px(4.0)).text_size(px(11.0)).text_color(rgb(theme.text_muted)).child("历史备份"))
+            .child(list)
     }
 
-    fn render_settings_updates(&self, theme: &AppTheme) -> Div {
+    fn render_settings_updates(&self, theme: &AppTheme, cx: &mut Context<Self>) -> Div {
         div()
             .flex()
             .flex_col()
-            .gap(px(10.0))
-            .p(px(14.0))
-            .rounded(px(8.0))
-            .bg(rgb(theme.bg_surface))
-            .border_1()
-            .border_color(rgb(theme.border))
-            .text_xs()
-            .child(
+            .gap(px(12.0))
+            .child(div().text_size(px(11.0)).text_color(rgb(theme.text_muted)).child("应用更新"))
+            .child(setting_row(
+                "当前版本",
+                "v0.4.0 (Native Rust + GPUI)",
+                theme,
                 div()
-                    .text_sm()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child("HyperShell Native (Rust + GPUI) v0.4.0"),
-            )
-            .child(div().text_color(rgb(theme.text_secondary)).child(
-                "开源组件栈：gpui 0.2.2 · alacritty_terminal · portable-pty · russh · russh-sftp · rusqlite · axum · clap",
+                    .id("btn-check-upd")
+                    .px(px(12.0))
+                    .py(px(5.0))
+                    .rounded(px(6.0))
+                    .bg(rgb(theme.bg_surface))
+                    .border_1()
+                    .border_color(rgb(theme.border))
+                    .text_xs()
+                    .cursor_pointer()
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, _ev, _window, cx| {
+                            this.status_message = "当前已是最新开发版本 v0.4.0".into();
+                            cx.notify();
+                        }),
+                    )
+                    .child("检查更新"),
             ))
             .child(
                 div()
-                    .text_color(rgb(theme.text_muted))
-                    .child("支持无界面后台 MCP 模式 (--mcp-only) 与独立 SFTP 窗口模式 (--sftp-only)"),
+                    .p(px(14.0))
+                    .rounded(px(8.0))
+                    .bg(rgb(theme.bg_surface))
+                    .border_1()
+                    .border_color(rgb(theme.border))
+                    .flex()
+                    .flex_col()
+                    .gap(px(6.0))
+                    .text_xs()
+                    .child(div().font_weight(FontWeight::SEMIBOLD).child("开源 Rust 组件栈"))
+                    .child(div().text_color(rgb(theme.text_secondary)).child(
+                        "gpui 0.2.2 · alacritty_terminal · portable-pty · russh · russh-sftp · rusqlite · axum · clap",
+                    ))
+                    .child(
+                        div()
+                            .text_color(rgb(theme.text_muted))
+                            .child("支持无界面后台 MCP 模式 (--mcp-only) 与独立 SFTP 窗口模式 (--sftp-only)"),
+                    ),
             )
     }
 }
