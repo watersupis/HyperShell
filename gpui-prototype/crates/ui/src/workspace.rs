@@ -517,6 +517,9 @@ impl HyperShellWorkspace {
                         host_id: None,
                     },
                 });
+                if self.broadcast_enabled {
+                    self.broadcast_target_tabs.push(tab_id);
+                }
                 if as_split && self.active_tab_id.is_some() {
                     self.split_tab_id = Some(tab_id);
                 } else {
@@ -572,6 +575,9 @@ impl HyperShellWorkspace {
                 host_id: Some(host.id.clone()),
             },
         });
+        if self.broadcast_enabled {
+            self.broadcast_target_tabs.push(tab_id);
+        }
         self.active_tab_id = Some(tab_id);
         let target = format!("{}@{}:{}", host.username, host.hostname, host.port);
         let _ = self
@@ -2383,15 +2389,6 @@ impl Render for HyperShellWorkspace {
                                                 ),
                                             },
                                             ContextMenuItem {
-                                                label: "在右侧分屏打开".into(),
-                                                danger: false,
-                                                separator_before: false,
-                                                action: ContextAction::OpenLocalShell(
-                                                    shell_id_ctx.clone(),
-                                                    true,
-                                                ),
-                                            },
-                                            ContextMenuItem {
                                                 label: if is_hidden {
                                                     "取消隐藏本地终端配置".into()
                                                 } else {
@@ -2685,16 +2682,28 @@ impl Render for HyperShellWorkspace {
                                                 ),
                                             },
                                             ContextMenuItem {
-                                                label: "添加到主机监控".into(),
+                                                label: "连接历史".into(),
                                                 danger: false,
-                                                separator_before: false,
-                                                action: ContextAction::AddMonitorHost(hid.clone()),
+                                                separator_before: true,
+                                                action: ContextAction::OpenLogs,
                                             },
                                             ContextMenuItem {
                                                 label: "删除".into(),
                                                 danger: true,
                                                 separator_before: true,
-                                                action: ContextAction::DeleteHost(hid),
+                                                action: ContextAction::DeleteHost(hid.clone()),
+                                            },
+                                            ContextMenuItem {
+                                                label: "重命名".into(),
+                                                danger: false,
+                                                separator_before: false,
+                                                action: ContextAction::EditHost(hid.clone()),
+                                            },
+                                            ContextMenuItem {
+                                                label: "属性".into(),
+                                                danger: false,
+                                                separator_before: false,
+                                                action: ContextAction::ShowHostInfo(hid),
                                             },
                                         ],
                                         cx,

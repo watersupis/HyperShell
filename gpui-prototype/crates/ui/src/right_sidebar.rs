@@ -221,7 +221,7 @@ impl HyperShellWorkspace {
             cmd.to_string()
         };
 
-        if self.broadcast_enabled && !self.broadcast_target_tabs.is_empty() {
+        if self.broadcast_enabled {
             let mut sent = 0usize;
             for tab in &self.tabs {
                 if self.broadcast_target_tabs.contains(&tab.id) {
@@ -231,7 +231,11 @@ impl HyperShellWorkspace {
                     }
                 }
             }
-            self.status_message = format!("已广播命令至 {sent} 个终端").into();
+            self.status_message = if sent == 0 {
+                "广播已开启，但没有选中任何终端：请在上方点选要广播的会话".into()
+            } else {
+                format!("已广播命令至 {sent} 个终端").into()
+            };
             cx.notify();
             return;
         }

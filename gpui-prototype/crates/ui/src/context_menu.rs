@@ -1,4 +1,26 @@
+use crate::icons::{
+    ICON_ACTIVITY, ICON_COPY, ICON_DOCKER, ICON_EDIT, ICON_FOLDER, ICON_NETWORK, ICON_PLAY,
+    ICON_REFRESH, ICON_SETTINGS, ICON_TERMINAL, ICON_TRASH, icon,
+};
 use crate::workspace::{HyperShellWorkspace, parse_hex_color};
+
+fn menu_icon_for(label: &str) -> Option<&'static str> {
+    let l = label.trim();
+    Some(match l {
+        s if s.starts_with("连接历史") => ICON_REFRESH,
+        s if s.starts_with("连接") => ICON_PLAY,
+        s if s.starts_with("编辑") || s.starts_with("重命名") => ICON_EDIT,
+        s if s.starts_with("复制 SSH") => ICON_TERMINAL,
+        s if s.starts_with("复制") => ICON_COPY,
+        s if s.starts_with("SFTP") => ICON_FOLDER,
+        s if s.starts_with("Docker") => ICON_DOCKER,
+        s if s.starts_with("进程") => ICON_NETWORK,
+        s if s.starts_with("删除") => ICON_TRASH,
+        s if s.starts_with("属性") => ICON_SETTINGS,
+        s if s.starts_with("添加到主机监控") => ICON_ACTIVITY,
+        _ => return None,
+    })
+}
 use gpui::{
     Context, Div, InteractiveElement, MouseButton, ParentElement, Pixels, Point,
     StatefulInteractiveElement, Styled, Window, div, px, rgb,
@@ -21,6 +43,8 @@ pub(crate) enum ContextAction {
     DuplicateHost(String),
     SetHostColor(String, String),
     CopyText(String),
+    OpenLogs,
+    ShowHostInfo(String),
     DeleteHost(String),
     // Local shell actions
     OpenLocalShell(String, bool),
@@ -166,6 +190,23 @@ impl HyperShellWorkspace {
                     let _ = self.storage.upsert_host(&host);
                     self.ssh_hosts = self.storage.list_hosts().unwrap_or_default();
                     self.status_message = format!("已更新 {} 颜色标记", host.name).into();
+                }
+            }
+            ContextAction::OpenLogs => {
+                self.open_singleton_tab(
+                    crate::workspace::SessionKind::Logs,
+                    "系统日志",
+                    crate::icons::ICON_LOGS,
+                    cx,
+                );
+            }
+            ContextAction::ShowHostInfo(host_id) => {
+                if let Some(h) = self.ssh_hosts.iter().find(|h| h.id == host_id) {
+                    self.status_message = format!(
+                        "属性 · {} — {}@{}:{} · 分组 {}",
+                        h.name, h.username, h.hostname, h.port, h.group_name
+                    )
+                    .into();
                 }
             }
             ContextAction::CopyText(text) => {
@@ -353,6 +394,21 @@ impl HyperShellWorkspace {
                             cx.stop_propagation();
                             this.execute_context_action(action.clone(), window, cx);
                         }),
+                    )
+                    .flex()
+                    .items_center()
+                    .gap(px(10.0))
+                    .child(
+                        div()
+                            .w(px(14.0))
+                            .flex_shrink_0()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .children(
+                                menu_icon_for(&item.label)
+                                    .map(|p| icon(p, 13.0, text_col)),
+                            ),
                     )
                     .child(item.label.clone()),
             );
