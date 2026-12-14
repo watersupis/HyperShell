@@ -38,6 +38,7 @@ pub(crate) enum ContextAction {
     OpenSshHost(String),
     OpenSftpHost(String),
     OpenOpsHost(String, crate::workspace::OpsSubTab),
+    #[allow(dead_code)]
     AddMonitorHost(String),
     EditHost(String),
     DuplicateHost(String),
@@ -367,7 +368,85 @@ impl HyperShellWorkspace {
             .overflow_y_scroll()
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
 
+        let mut host_color_rendered = false;
         for (idx, item) in menu.items.iter().enumerate() {
+            // Render host color picker right before "连接历史" to match Electron host menu order
+            if !host_color_rendered && item.label == "连接历史" {
+                if let Some(ref hid) = menu.color_picker_host_id {
+                    host_color_rendered = true;
+                    let mut dots = div().flex().items_center().gap(px(6.0)).px(px(12.0)).pb(px(4.0));
+                    for (c_idx, hex) in MENU_COLORS.iter().enumerate() {
+                        let c = parse_hex_color(hex, theme.success);
+                        let host_id_c = hid.clone();
+                        let hex_owned = (*hex).to_string();
+                        dots = dots.child(
+                            div()
+                                .id(("ctx-color", c_idx))
+                                .w(px(15.0))
+                                .h(px(15.0))
+                                .rounded_full()
+                                .bg(rgb(c))
+                                .cursor_pointer()
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(move |this, _ev, window, cx| {
+                                        cx.stop_propagation();
+                                        this.execute_context_action(
+                                            ContextAction::SetHostColor(
+                                                host_id_c.clone(),
+                                                hex_owned.clone(),
+                                            ),
+                                            window,
+                                            cx,
+                                        );
+                                    }),
+                                ),
+                        );
+                    }
+                    let host_id_clear = hid.clone();
+                    dots = dots.child(
+                        div()
+                            .id("ctx-color-clear")
+                            .w(px(16.0))
+                            .h(px(16.0))
+                            .rounded_full()
+                            .border_1()
+                            .border_color(rgb(theme.text_muted))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .text_size(px(10.0))
+                            .text_color(rgb(theme.text_muted))
+                            .cursor_pointer()
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(move |this, _ev, window, cx| {
+                                    cx.stop_propagation();
+                                    this.execute_context_action(
+                                        ContextAction::SetHostColor(
+                                            host_id_clear.clone(),
+                                            "#059669".into(),
+                                        ),
+                                        window,
+                                        cx,
+                                    );
+                                }),
+                            )
+                            .child("×"),
+                    );
+                    list = list
+                        .child(div().my(px(3.0)).h(px(1.0)).w_full().bg(rgb(theme.border)))
+                        .child(
+                            div()
+                                .px(px(12.0))
+                                .pb(px(4.0))
+                                .text_size(px(10.0))
+                                .text_color(rgb(theme.text_muted))
+                                .child("颜色标记"),
+                        )
+                        .child(dots);
+                }
+            }
             if item.separator_before {
                 list = list.child(div().my(px(3.0)).h(px(1.0)).w_full().bg(rgb(theme.border)));
             }
@@ -414,7 +493,8 @@ impl HyperShellWorkspace {
             );
         }
 
-        // Inline 8-color dot picker (1:1 match with Electron host context menu!)
+        // Inline 8-color dot picker fallback if not already rendered inline
+        if !host_color_rendered {
         if let Some(ref hid) = menu.color_picker_host_id {
             let mut dots = div().flex().items_center().gap(px(6.0)).px(px(12.0)).pb(px(4.0));
             for (c_idx, hex) in MENU_COLORS.iter().enumerate() {
@@ -488,6 +568,7 @@ impl HyperShellWorkspace {
                         .child("颜色标记"),
                 )
                 .child(dots);
+        }
         }
 
         if let Some(tid) = menu.color_picker_tab_id {

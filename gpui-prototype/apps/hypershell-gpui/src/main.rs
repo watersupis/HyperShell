@@ -28,6 +28,22 @@ struct Cli {
     /// Optional SSH host name or ID to auto-open when using --sftp-only
     #[arg(long)]
     host: Option<String>,
+
+    /// Package an external plugin directory into a .hsplugin archive and exit
+    #[arg(long)]
+    pack_plugin: Option<std::path::PathBuf>,
+
+    /// Optional output path for --pack-plugin
+    #[arg(long)]
+    out: Option<std::path::PathBuf>,
+
+    /// Install an external plugin from a .hsplugin archive and exit
+    #[arg(long)]
+    install_plugin: Option<std::path::PathBuf>,
+
+    /// Uninstall a user-installed external plugin by ID and exit
+    #[arg(long)]
+    uninstall_plugin: Option<String>,
 }
 
 fn install_panic_hook() {
@@ -49,6 +65,47 @@ fn install_panic_hook() {
 fn main() {
     install_panic_hook();
     let cli = Cli::parse();
+
+    if let Some(dir) = cli.pack_plugin {
+        match hypershell_plugins::package_external_plugin(&dir, cli.out.as_deref()) {
+            Ok(out_path) => println!("Packaged plugin: {}", out_path.display()),
+            Err(e) => {
+                eprintln!("Failed to package plugin: {e:#}");
+                std::process::exit(1);
+            }
+        }
+        return;
+    }
+
+    if let Some(pkg) = cli.install_plugin {
+        match hypershell_plugins::install_external_plugin(&pkg) {
+            Ok(desc) => println!(
+                "Installed plugin {} v{} -> {}",
+                desc.id,
+                desc.version,
+                desc.root_dir
+                    .as_ref()
+                    .map(|p| p.display().to_string())
+                    .unwrap_or_default()
+            ),
+            Err(e) => {
+                eprintln!("Failed to install plugin: {e:#}");
+                std::process::exit(1);
+            }
+        }
+        return;
+    }
+
+    if let Some(pid) = cli.uninstall_plugin {
+        match hypershell_plugins::uninstall_external_plugin(&pid) {
+            Ok(()) => println!("Uninstalled plugin: {pid}"),
+            Err(e) => {
+                eprintln!("Failed to uninstall plugin: {e:#}");
+                std::process::exit(1);
+            }
+        }
+        return;
+    }
 
     if cli.mcp_only {
         let storage = Storage::open_default().expect("Failed to open HyperShell SQLite database");

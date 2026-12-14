@@ -1823,8 +1823,11 @@ impl HyperShellWorkspace {
                           enabled: bool,
                           cx: &mut Context<Self>| {
             let pid = plugin.id.clone();
+            let pid_uninst = plugin.id.clone();
             let run_plugin = plugin.clone();
+            let pack_plugin = plugin.clone();
             let has_cmd = plugin.command.is_some();
+            let is_user_external = !plugin.builtin && plugin.root_dir.is_some();
             div()
                 .id((prefix, idx))
                 .px(px(14.0))
@@ -1894,6 +1897,27 @@ impl HyperShellWorkspace {
                                         MouseButton::Left,
                                         cx.listener(move |this, _ev, _window, cx| {
                                             this.run_plugin_async(run_plugin.clone(), cx);
+                                        }),
+                                    ),
+                            )
+                        })
+                        .when(is_user_external, |d| {
+                            d.child(
+                                pill_button((prefix, idx + 3000), "打包", theme, false)
+                                    .on_mouse_down(
+                                        MouseButton::Left,
+                                        cx.listener(move |this, _ev, _window, cx| {
+                                            this.pack_plugin_async(pack_plugin.clone(), cx);
+                                        }),
+                                    ),
+                            )
+                            .child(
+                                pill_button((prefix, idx + 4000), "卸载", theme, false)
+                                    .text_color(rgb(theme.danger))
+                                    .on_mouse_down(
+                                        MouseButton::Left,
+                                        cx.listener(move |this, _ev, _window, cx| {
+                                            this.uninstall_plugin_by_id(pid_uninst.clone(), cx);
                                         }),
                                     ),
                             )
@@ -2054,7 +2078,16 @@ impl HyperShellWorkspace {
                             .items_center()
                             .gap(px(8.0))
                             .child(
-                                pill_button("plg-create-tpl", "+ 新建外置插件模板", theme, true)
+                                pill_button("plg-install-pkg", "安装插件 (.hsplugin)", theme, true)
+                                    .on_mouse_down(
+                                        MouseButton::Left,
+                                        cx.listener(|this, _ev, _window, cx| {
+                                            this.install_plugin_from_dialog(cx);
+                                        }),
+                                    ),
+                            )
+                            .child(
+                                pill_button("plg-create-tpl", "+ 新建外置插件模板", theme, false)
                                     .on_mouse_down(
                                         MouseButton::Left,
                                         cx.listener(|this, _ev, _window, cx| {

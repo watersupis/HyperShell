@@ -25,8 +25,9 @@ use hypershell_plugins::{
     PluginDescriptor,
     docker_manager::{DockerContainer, docker_action, fetch_docker_containers},
     host_monitor::{HostMetrics, fetch_host_metrics},
-    list_all_plugins,
+    install_external_plugin, list_all_plugins,
     mcp::{McpServerHandle, spawn_mcp_server_background},
+    package_external_plugin,
     process_manager::{
         RemotePort, RemoteProcess, fetch_ports, fetch_process_cwd, fetch_processes,
         kill_remote_process,
@@ -37,6 +38,7 @@ use hypershell_plugins::{
         sftp_remove, sftp_upload_file,
     },
     tunnels::{TunnelHandle, start_local_tunnel},
+    uninstall_external_plugin,
 };
 use hypershell_ssh::spawn_ssh_session;
 use hypershell_storage::Storage;
@@ -714,6 +716,100 @@ impl HyperShellWorkspace {
             });
         })
         .detach();
+    }
+
+    pub(crate) fn install_plugin_from_dialog(&mut self, cx: &mut Context<Self>) {
+        let storage = self.storage.clone();
+        self.status_message = "请选择 .hsplugin 插件包...".into();
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let picked = cx
+                .background_executor()
+                .spawn(async move {
+                    rfd::FileDialog::new()
+                        .set_title("选择 HyperShell 外置插件包")
+                        .add_filter("HyperShell 插件包", &["hsplugin", "zip"])
+                        .pick_file()
+                })
+                .await;
+            let Some(path) = picked else {
+                let _ = this.update(cx, |this, cx| {
+                    this.status_message = "已取消安装插件".into();
+                    cx.notify();
+                });
+                return;
+            };
+            let res = cx
+                .background_executor()
+                .spawn(async move { install_external_plugin(&path) })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                match res {
+                    Ok(desc) => {
+                        this.plugins = list_all_plugins();
+                        let msg = format!("已安装外置插件: {} ({}) v{}", desc.name, desc.id, desc.version);
+                        let _ = storage.append_log("INFO", "plugin", &msg, None);
+                        this.status_message = msg.into();
+                    }
+                    Err(e) => {
+                        let msg = format!("安装插件失败: {e:#}");
+                        let _ = storage.append_log("ERROR", "plugin", &msg, None);
+                        this.status_message = msg.into();
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub(crate) fn pack_plugin_async(&mut self, plugin: PluginDescriptor, cx: &mut Context<Self>) {
+        let Some(root_dir) = plugin.root_dir.clone() else {
+            self.status_message = "仅支持打包外置目录插件".into();
+            cx.notify();
+            return;
+        };
+        let storage = self.storage.clone();
+        let pname = plugin.name.clone();
+        self.status_message = format!("正在打包插件 {pname}...").into();
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let res = cx
+                .background_executor()
+                .spawn(async move { package_external_plugin(&root_dir, None) })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                match res {
+                    Ok(out) => {
+                        let msg = format!("打包成功: {}", out.display());
+                        let _ = storage.append_log("INFO", "plugin", &msg, None);
+                        this.status_message = msg.into();
+                    }
+                    Err(e) => {
+                        let msg = format!("打包失败: {e:#}");
+                        let _ = storage.append_log("ERROR", "plugin", &msg, None);
+                        this.status_message = msg.into();
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub(crate) fn uninstall_plugin_by_id(&mut self, plugin_id: String, cx: &mut Context<Self>) {
+        match uninstall_external_plugin(&plugin_id) {
+            Ok(()) => {
+                self.plugins = list_all_plugins();
+                let msg = format!("已卸载外置插件: {plugin_id}");
+                let _ = self.storage.append_log("INFO", "plugin", &msg, None);
+                self.status_message = msg.into();
+            }
+            Err(e) => {
+                self.status_message = format!("卸载插件失败: {e:#}").into();
+            }
+        }
+        cx.notify();
     }
 
     pub(crate) fn open_singleton_tab(
