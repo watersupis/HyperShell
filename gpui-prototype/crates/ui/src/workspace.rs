@@ -74,6 +74,14 @@ pub(crate) struct LocalFileEntry {
     pub path: PathBuf,
     pub is_dir: bool,
     pub size: u64,
+    pub modified: u64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SftpSortField {
+    Name,
+    Size,
+    Modified,
 }
 
 #[derive(Debug, Clone)]
@@ -81,8 +89,19 @@ pub(crate) struct SftpState {
     pub host_id: Option<String>,
     pub local_dir: PathBuf,
     pub local_entries: Vec<LocalFileEntry>,
+    pub local_history: Vec<PathBuf>,
+    pub local_history_idx: usize,
+    pub selected_local: Option<PathBuf>,
+    pub local_sort: (SftpSortField, bool), // (field, asc)
+    pub drives: Vec<String>,
     pub remote_dir: String,
     pub remote_entries: Vec<RemoteFileEntry>,
+    pub remote_history: Vec<String>,
+    pub remote_history_idx: usize,
+    pub selected_remote: Option<String>,
+    pub remote_sort: (SftpSortField, bool),
+    pub search_open: bool,
+    pub mkdir_open: bool,
     pub filter_input: Entity<TextInput>,
     pub mkdir_input: Entity<TextInput>,
     pub preview_file: Option<(String, String)>,
@@ -208,6 +227,27 @@ pub(crate) fn parse_hex_color(hex: &str, fallback: u32) -> u32 {
     u32::from_str_radix(clean, 16).unwrap_or(fallback)
 }
 
+pub(crate) fn detect_local_drives() -> Vec<String> {
+    #[cfg(windows)]
+    {
+        let mut drives = Vec::new();
+        for letter in b'A'..=b'Z' {
+            let root = format!("{}:\\", letter as char);
+            if PathBuf::from(&root).exists() {
+                drives.push(root);
+            }
+        }
+        if drives.is_empty() {
+            drives.push("C:\\".into());
+        }
+        drives
+    }
+    #[cfg(not(windows))]
+    {
+        vec!["/".into()]
+    }
+}
+
 pub(crate) fn list_local_dir(dir: &PathBuf) -> Vec<LocalFileEntry> {
     let mut entries = Vec::new();
     if let Ok(rd) = fs::read_dir(dir) {
@@ -217,15 +257,26 @@ pub(crate) fn list_local_dir(dir: &PathBuf) -> Vec<LocalFileEntry> {
             let meta = item.metadata().ok();
             let is_dir = meta.as_ref().map(|m| m.is_dir()).unwrap_or(false);
             let size = meta.as_ref().map(|m| m.len()).unwrap_or(0);
+            let modified = meta
+                .as_ref()
+                .and_then(|m| m.modified().ok())
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .map(|d| d.as_secs())
+                .unwrap_or(0);
             entries.push(LocalFileEntry {
                 name,
                 path,
                 is_dir,
                 size,
+                modified,
             });
         }
     }
-    entries.sort_by(|a, b| b.is_dir.cmp(&a.is_dir).then_with(|| a.name.cmp(&b.name)));
+    entries.sort_by(|a, b| {
+        b.is_dir
+            .cmp(&a.is_dir)
+            .then_with(|| a.name.to_ascii_lowercase().cmp(&b.name.to_ascii_lowercase()))
+    });
     entries
 }
 
@@ -618,14 +669,25 @@ impl HyperShellWorkspace {
 
         let state = SftpState {
             host_id: resolved_host.clone(),
-            local_dir: home_dir,
+            local_dir: home_dir.clone(),
             local_entries,
+            local_history: vec![home_dir],
+            local_history_idx: 0,
+            selected_local: None,
+            local_sort: (SftpSortField::Name, true),
+            drives: detect_local_drives(),
             remote_dir: "/".to_string(),
             remote_entries: Vec::new(),
+            remote_history: vec!["/".to_string()],
+            remote_history_idx: 0,
+            selected_remote: None,
+            remote_sort: (SftpSortField::Name, true),
+            search_open: false,
+            mkdir_open: false,
             filter_input,
             mkdir_input,
             preview_file: None,
-            status: "Select a host and click Refresh".into(),
+            status: "就绪".into(),
         };
 
         self.tabs.push(WorkspaceTab {

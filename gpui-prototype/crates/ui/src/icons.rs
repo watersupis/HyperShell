@@ -44,6 +44,10 @@ pub const ICON_RECORD: &str = "icons/record.svg";
 pub const ICON_DOCKER: &str = "icons/docker.svg";
 pub const ICON_PAUSE: &str = "icons/pause.svg";
 pub const ICON_RESTORE: &str = "icons/restore.svg";
+pub const ICON_FOLDER_SOLID: &str = "icons/folder-solid.svg";
+pub const ICON_ARROW_LEFT: &str = "icons/arrow-left.svg";
+pub const ICON_ARROW_RIGHT: &str = "icons/arrow-right.svg";
+pub const ICON_ARROW_UP: &str = "icons/arrow-up.svg";
 
 pub struct EmbeddedAssets;
 
@@ -92,6 +96,10 @@ impl AssetSource for EmbeddedAssets {
             ICON_RECORD => Some(br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" stroke="none"><circle cx="12" cy="12" r="6"/></svg>"##),
             ICON_DOCKER => Some(br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 14h18a3 3 0 0 1-3 5H7a5 5 0 0 1-5-5Z"/><rect x="5" y="10" width="3" height="3"/><rect x="9" y="10" width="3" height="3"/><rect x="13" y="10" width="3" height="3"/><rect x="9" y="6" width="3" height="3"/></svg>"##),
             ICON_RESTORE => Some(br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="8" width="13" height="13" rx="1.5"/><path d="M8 8V4.5A1.5 1.5 0 0 1 9.5 3H19.5A1.5 1.5 0 0 1 21 4.5V14.5A1.5 1.5 0 0 1 19.5 16H16"/></svg>"##),
+            ICON_FOLDER_SOLID => Some(br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" stroke="none"><path d="M2 6a2 2 0 0 1 2-2h5.2a2 2 0 0 1 1.56.75L12 6.25h8a2 2 0 0 1 2 2V18a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V6z"/></svg>"##),
+            ICON_ARROW_LEFT => Some(br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>"##),
+            ICON_ARROW_RIGHT => Some(br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>"##),
+            ICON_ARROW_UP => Some(br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/></svg>"##),
             ICON_PAUSE => Some(br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="9" y1="5" x2="9" y2="19"/><line x1="15" y1="5" x2="15" y2="19"/></svg>"##),
             _ => None,
         };
@@ -143,6 +151,10 @@ impl AssetSource for EmbeddedAssets {
             ICON_DOCKER.into(),
             ICON_PAUSE.into(),
             ICON_RESTORE.into(),
+            ICON_FOLDER_SOLID.into(),
+            ICON_ARROW_LEFT.into(),
+            ICON_ARROW_RIGHT.into(),
+            ICON_ARROW_UP.into(),
         ])
     }
 }
