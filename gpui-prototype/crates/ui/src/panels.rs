@@ -2108,13 +2108,43 @@ impl HyperShellWorkspace {
             )
             .child(
                 div()
-                    .text_xs()
-                    .text_color(rgb(theme.text_muted))
-                    .child(format!(
-                        "外置插件目录（org.* 命名规范）：{}",
-                        external_plugins_dir().display()
-                    )),
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(8.0))
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(rgb(theme.text_muted))
+                            .child(format!(
+                                "外置插件目录（org.* 命名规范）：{}",
+                                external_plugins_dir().display()
+                            )),
+                    )
+                    .child(
+                        pill_button("plg-open-dir", "打开目录", theme, false).on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|this, _ev, _window, cx| {
+                                this.open_plugins_folder(cx);
+                            }),
+                        ),
+                    ),
             )
+            .when(self.plugin_status.is_some(), |d| {
+                let status = self.plugin_status.clone().unwrap_or_default();
+                d.child(
+                    div()
+                        .px(px(12.0))
+                        .py(px(7.0))
+                        .rounded(px(6.0))
+                        .bg(rgb(theme.bg_active))
+                        .border_1()
+                        .border_color(rgb(theme.accent))
+                        .text_xs()
+                        .text_color(rgb(theme.text_primary))
+                        .child(status),
+                )
+            })
             .child(scroll_body)
     }
 }

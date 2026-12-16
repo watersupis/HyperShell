@@ -14,8 +14,8 @@ use crate::text_input::TextInput;
 use crate::tooltip::text_tooltip;
 use gpui::{
     AppContext, Context, Entity, FontWeight, InteractiveElement, IntoElement, KeyDownEvent,
-    MouseButton, MouseDownEvent, ParentElement, Render, SharedString, StatefulInteractiveElement,
-    Styled, Window, WindowControlArea, div, px, rgb,
+    MouseButton, MouseDownEvent, ParentElement, PathPromptOptions, Render, SharedString,
+    StatefulInteractiveElement, Styled, Window, WindowControlArea, div, px, rgb,
 };
 use hypershell_core::{
     AppSettings, Locale, SavedSessionTab, SshHostEntry, SystemLogEntry, ThemeVariant,
@@ -245,6 +245,7 @@ pub struct HyperShellWorkspace {
     pub(crate) plugins: Vec<PluginDescriptor>,
     pub(crate) plugins_builtin_expanded: bool,
     pub(crate) plugins_external_expanded: bool,
+    pub(crate) plugin_status: Option<String>,
     pub(crate) tunnels: Vec<TunnelProfile>,
     pub(crate) active_tunnels: HashMap<String, TunnelHandle>,
     pub(crate) logs: Vec<SystemLogEntry>,
@@ -320,6 +321,7 @@ impl HyperShellWorkspace {
             plugins,
             plugins_builtin_expanded: true,
             plugins_external_expanded: true,
+            plugin_status: None,
             tunnels,
             active_tunnels: HashMap::new(),
             logs,
@@ -665,7 +667,9 @@ impl HyperShellWorkspace {
 
     pub(crate) fn reload_plugins(&mut self, cx: &mut Context<Self>) {
         self.plugins = list_all_plugins();
-        self.status_message = format!("已加载 {} 个插件", self.plugins.len()).into();
+        let msg = format!("已刷新，当前共加载 {} 个插件", self.plugins.len());
+        self.plugin_status = Some(msg.clone());
+        self.status_message = msg.into();
         cx.notify();
     }
 
@@ -675,7 +679,9 @@ impl HyperShellWorkspace {
         match scaffold_external_plugin(&slug) {
             Ok(dir) => {
                 self.plugins = list_all_plugins();
-                self.status_message = format!("已新建外置插件模板: {}", dir.display()).into();
+                let msg = format!("已新建外置插件模板: {}", dir.display());
+                self.plugin_status = Some(msg.clone());
+                self.status_message = msg.into();
                 let _ = self.storage.append_log(
                     "INFO",
                     "plugin",
@@ -684,7 +690,9 @@ impl HyperShellWorkspace {
                 );
             }
             Err(e) => {
-                self.status_message = format!("新建插件失败: {e:#}").into();
+                let msg = format!("新建插件失败: {e:#}");
+                self.plugin_status = Some(msg.clone());
+                self.status_message = msg.into();
             }
         }
         cx.notify();
@@ -692,7 +700,9 @@ impl HyperShellWorkspace {
 
     pub(crate) fn run_plugin_async(&mut self, plugin: PluginDescriptor, cx: &mut Context<Self>) {
         let storage = self.storage.clone();
-        self.status_message = format!("Running plugin {}...", plugin.name).into();
+        let start_msg = format!("正在运行插件 {}...", plugin.name);
+        self.plugin_status = Some(start_msg.clone());
+        self.status_message = start_msg.into();
         cx.notify();
         cx.spawn(async move |this, cx| {
             let result = cx
@@ -702,13 +712,15 @@ impl HyperShellWorkspace {
             let _ = this.update(cx, |this, cx| {
                 match result {
                     Ok(out) => {
-                        let summary = out.lines().next().unwrap_or("Plugin finished").to_string();
+                        let summary = out.lines().next().unwrap_or("插件运行完成").to_string();
                         let _ = storage.append_log("INFO", "plugin", &summary, Some(&out));
+                        this.plugin_status = Some(format!("运行输出: {summary}"));
                         this.status_message = summary.into();
                     }
                     Err(e) => {
-                        let msg = format!("Plugin error: {e:#}");
+                        let msg = format!("插件运行失败: {e:#}");
                         let _ = storage.append_log("ERROR", "plugin", &msg, None);
+                        this.plugin_status = Some(msg.clone());
                         this.status_message = msg.into();
                     }
                 }
@@ -720,20 +732,23 @@ impl HyperShellWorkspace {
 
     pub(crate) fn install_plugin_from_dialog(&mut self, cx: &mut Context<Self>) {
         let storage = self.storage.clone();
+        self.plugin_status = Some("正在打开文件选择器，请选择 .hsplugin / .zip 插件包...".into());
         self.status_message = "请选择 .hsplugin 插件包...".into();
         cx.notify();
+        let rx = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some("选择 HyperShell 外置插件包 (.hsplugin / .zip)".into()),
+        });
         cx.spawn(async move |this, cx| {
-            let picked = cx
-                .background_executor()
-                .spawn(async move {
-                    rfd::FileDialog::new()
-                        .set_title("选择 HyperShell 外置插件包")
-                        .add_filter("HyperShell 插件包", &["hsplugin", "zip"])
-                        .pick_file()
-                })
-                .await;
+            let picked = match rx.await {
+                Ok(Ok(Some(mut paths))) => paths.pop(),
+                _ => None,
+            };
             let Some(path) = picked else {
                 let _ = this.update(cx, |this, cx| {
+                    this.plugin_status = Some("已取消安装插件".into());
                     this.status_message = "已取消安装插件".into();
                     cx.notify();
                 });
@@ -749,11 +764,13 @@ impl HyperShellWorkspace {
                         this.plugins = list_all_plugins();
                         let msg = format!("已安装外置插件: {} ({}) v{}", desc.name, desc.id, desc.version);
                         let _ = storage.append_log("INFO", "plugin", &msg, None);
+                        this.plugin_status = Some(msg.clone());
                         this.status_message = msg.into();
                     }
                     Err(e) => {
                         let msg = format!("安装插件失败: {e:#}");
                         let _ = storage.append_log("ERROR", "plugin", &msg, None);
+                        this.plugin_status = Some(msg.clone());
                         this.status_message = msg.into();
                     }
                 }
@@ -765,13 +782,17 @@ impl HyperShellWorkspace {
 
     pub(crate) fn pack_plugin_async(&mut self, plugin: PluginDescriptor, cx: &mut Context<Self>) {
         let Some(root_dir) = plugin.root_dir.clone() else {
-            self.status_message = "仅支持打包外置目录插件".into();
+            let msg = "仅支持打包外置目录插件".to_string();
+            self.plugin_status = Some(msg.clone());
+            self.status_message = msg.into();
             cx.notify();
             return;
         };
         let storage = self.storage.clone();
         let pname = plugin.name.clone();
-        self.status_message = format!("正在打包插件 {pname}...").into();
+        let msg = format!("正在打包插件 {pname}...");
+        self.plugin_status = Some(msg.clone());
+        self.status_message = msg.into();
         cx.notify();
         cx.spawn(async move |this, cx| {
             let res = cx
@@ -783,11 +804,13 @@ impl HyperShellWorkspace {
                     Ok(out) => {
                         let msg = format!("打包成功: {}", out.display());
                         let _ = storage.append_log("INFO", "plugin", &msg, None);
+                        this.plugin_status = Some(msg.clone());
                         this.status_message = msg.into();
                     }
                     Err(e) => {
                         let msg = format!("打包失败: {e:#}");
                         let _ = storage.append_log("ERROR", "plugin", &msg, None);
+                        this.plugin_status = Some(msg.clone());
                         this.status_message = msg.into();
                     }
                 }
@@ -803,12 +826,26 @@ impl HyperShellWorkspace {
                 self.plugins = list_all_plugins();
                 let msg = format!("已卸载外置插件: {plugin_id}");
                 let _ = self.storage.append_log("INFO", "plugin", &msg, None);
+                self.plugin_status = Some(msg.clone());
                 self.status_message = msg.into();
             }
             Err(e) => {
-                self.status_message = format!("卸载插件失败: {e:#}").into();
+                let msg = format!("卸载插件失败: {e:#}");
+                self.plugin_status = Some(msg.clone());
+                self.status_message = msg.into();
             }
         }
+        cx.notify();
+    }
+
+    pub(crate) fn open_plugins_folder(&mut self, cx: &mut Context<Self>) {
+        let dir = hypershell_plugins::external_plugins_dir();
+        let _ = fs::create_dir_all(&dir);
+        #[cfg(windows)]
+        let _ = std::process::Command::new("explorer.exe").arg(&dir).spawn();
+        #[cfg(not(windows))]
+        let _ = std::process::Command::new("xdg-open").arg(&dir).spawn();
+        self.plugin_status = Some(format!("已打开外置插件目录: {}", dir.display()));
         cx.notify();
     }
 
