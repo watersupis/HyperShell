@@ -1,7 +1,7 @@
 use crate::context_menu::{ContextAction, ContextMenuItem};
 use crate::icons::{
     ICON_ACTIVITY, ICON_BOX, ICON_CHEVRON_DOWN, ICON_CHEVRON_RIGHT, ICON_CPU, ICON_LOGS,
-    ICON_NETWORK, ICON_SERVER, icon,
+    ICON_NETWORK, ICON_SERVER, ICON_TRASH, icon,
 };
 use crate::workspace::{HyperShellWorkspace, LogFilter, OpsSubTab};
 use gpui::{
