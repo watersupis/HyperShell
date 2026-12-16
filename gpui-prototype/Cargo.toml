@@ -34,7 +34,6 @@ flume = "0.12"
 gpui = "0.2.2"
 parking_lot = "0.12"
 portable-pty = "0.9"
-rfd = "0.15"
 rusqlite = { version = "0.34", features = ["bundled"] }
 russh = { version = "0.66", default-features = false, features = ["ring", "flate2", "cipher-aes-cbc", "cipher-aes-ctr", "cipher-aes-gcm", "kex-dh", "kex-ecdh", "key-ecdsa", "key-rsa", "key-encryption", "hash-sha1"] }
 russh-sftp = "2.1"

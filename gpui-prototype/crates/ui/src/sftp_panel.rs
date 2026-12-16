@@ -283,7 +283,7 @@ impl HyperShellWorkspace {
                             .hover(move |s| s.bg(rgb(theme.bg_hover)))
                             .on_mouse_down(
                                 MouseButton::Left,
-                                cx.listener(move |this, _ev, _window, cx| {
+                                cx.listener(move |_this, _ev, _window, cx| {
                                     let rx = cx.prompt_for_paths(gpui::PathPromptOptions {
                                         files: true,
                                         directories: false,
@@ -447,7 +447,7 @@ impl HyperShellWorkspace {
                             .on_mouse_down(
                                 MouseButton::Left,
                                 cx.listener(move |this, _ev, _window, cx| {
-                                    this.sftp_create_remote_dir(tab_id, cx);
+                                    this.sftp_mkdir_remote(tab_id, cx);
                                     if let Some(s) = this.sftp_state_mut(tab_id) {
                                         s.mkdir_open = false;
                                     }

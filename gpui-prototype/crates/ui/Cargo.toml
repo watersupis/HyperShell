@@ -16,7 +16,6 @@ hypershell-ssh = { path = "../ssh" }
 hypershell-storage = { path = "../storage" }
 hypershell-terminal = { path = "../terminal" }
 portable-pty.workspace = true
-rfd.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 uuid.workspace = true
