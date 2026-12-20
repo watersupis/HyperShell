@@ -39,7 +39,7 @@ HyperShell brings SSH hosts, local shells (PowerShell / CMD / WSL), dual-pane SF
 ## Workspace Layout
 
 ```text
-apps/hypershell-gpui   # Desktop executable entry point
+apps/hypershell   # Desktop executable entry point
 crates/core            # Config, themes, i18n
 crates/storage         # SQLite persistence (hosts, logs, properties)
 crates/terminal        # PTY & alacritty_terminal integration
@@ -58,16 +58,16 @@ Requirements: Rust (Edition 2024 / stable toolchain).
 
 ```powershell
 # Run full desktop workbench
-cargo run --bin hypershell-gpui
+cargo run --bin hypershell
 
 # Run standalone SFTP window
-cargo run --bin hypershell-gpui -- --sftp-only
+cargo run --bin hypershell -- --sftp-only
 
 # Run headless MCP server
-cargo run --bin hypershell-gpui -- --mcp-only
+cargo run --bin hypershell -- --mcp-only
 
 # Build optimized release binary
-cargo build --release --bin hypershell-gpui
+cargo build --release --bin hypershell
 ```
 
 ## Build & Test

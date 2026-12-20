@@ -39,7 +39,7 @@ HyperShell 将 SSH 主机、本地终端（PowerShell / CMD / WSL）、双栏 SF
 ## 仓库结构
 
 ```text
-apps/hypershell-gpui   # 桌面可执行程序入口
+apps/hypershell   # 桌面可执行程序入口
 crates/core            # 配置、主题与多语言
 crates/storage         # SQLite 持久化（主机、日志、属性缓存）
 crates/terminal        # PTY 与 alacritty_terminal 终端引擎
@@ -58,16 +58,16 @@ plugins/external       # host-monitor、process-manager、docker-manager
 
 ```powershell
 # 运行完整桌面工作台
-cargo run --bin hypershell-gpui
+cargo run --bin hypershell
 
 # 单独启动 SFTP 窗口
-cargo run --bin hypershell-gpui -- --sftp-only
+cargo run --bin hypershell -- --sftp-only
 
 # 后台无头启动 MCP 服务
-cargo run --bin hypershell-gpui -- --mcp-only
+cargo run --bin hypershell -- --mcp-only
 
 # 构建 Release 发布版本
-cargo build --release --bin hypershell-gpui
+cargo build --release --bin hypershell
 ```
 
 ## 构建与测试

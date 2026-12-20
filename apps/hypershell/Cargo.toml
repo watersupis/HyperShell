@@ -1,5 +1,5 @@
 [package]
-name = "hypershell-gpui"
+name = "hypershell"
 version.workspace = true
 edition.workspace = true
 

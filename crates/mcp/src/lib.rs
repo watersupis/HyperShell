@@ -98,7 +98,7 @@ async fn run_mcp_server_with_shutdown(
 }
 
 async fn health_handler() -> Json<Value> {
-    Json(json!({ "status": "ok", "server": "hypershell-gpui-mcp" }))
+    Json(json!({ "status": "ok", "server": "hypershell-mcp" }))
 }
 
 fn check_auth(headers: &HeaderMap, expected_token: &str) -> bool {
@@ -137,7 +137,7 @@ async fn mcp_handler(
             "protocolVersion": "2024-11-05",
             "capabilities": { "tools": {} },
             "serverInfo": {
-                "name": "hypershell-gpui-mcp",
+                "name": "hypershell-mcp",
                 "version": env!("CARGO_PKG_VERSION")
             }
         })),

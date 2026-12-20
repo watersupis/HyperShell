@@ -3517,7 +3517,7 @@ impl HyperShellWorkspace {
                     .border_color(rgb(theme.border))
                     .text_size(px(11.0))
                     .text_color(rgb(theme.text_muted))
-                    .child("独立 SFTP 启动模式：hypershell-gpui.exe --sftp-only [--host <主机名>]"),
+                    .child("独立 SFTP 启动模式：hypershell.exe --sftp-only [--host <主机名>]"),
             )
     }
 
@@ -3541,7 +3541,7 @@ impl HyperShellWorkspace {
         };
         let tok_for_copy = tok_raw.clone();
         let snippet = format!(
-            "{{\n  \"mcpServers\": {{\n    \"hypershell-gpui\": {{\n      \"serverUrl\": \"{local_url}\",\n      \"headers\": {{ \"Authorization\": \"Bearer {tok_raw}\" }}\n    }}\n  }}\n}}"
+            "{{\n  \"mcpServers\": {{\n    \"hypershell\": {{\n      \"serverUrl\": \"{local_url}\",\n      \"headers\": {{ \"Authorization\": \"Bearer {tok_raw}\" }}\n    }}\n  }}\n}}"
         );
         let snippet_for_copy = snippet.clone();
 

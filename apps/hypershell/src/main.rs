@@ -9,7 +9,7 @@ use hypershell_storage::Storage;
 use hypershell_ui::{EmbeddedAssets, HyperShellWorkspace, LaunchMode};
 
 #[derive(Parser, Debug)]
-#[command(name = "hypershell-gpui", version, about = "HyperShell Native Rust + GPUI Terminal")]
+#[command(name = "hypershell", version, about = "HyperShell Native Rust + GPUI Terminal")]
 struct Cli {
     /// Run headless MCP server only without opening any GUI window
     #[arg(long)]

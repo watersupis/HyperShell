@@ -185,7 +185,7 @@ pub fn spawn_local_pty(profile: &LocalShellProfile, cols: u16, rows: u16) -> Res
     cmd.env("TERM", "xterm-256color");
     cmd.env("COLORTERM", "truecolor");
     cmd.env("TERM_PROGRAM", "HyperShell");
-    cmd.env("WT_SESSION", "hypershell-gpui");
+    cmd.env("WT_SESSION", "hypershell");
     cmd.env_remove("NO_COLOR");
 
     let child = pair

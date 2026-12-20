@@ -33,7 +33,7 @@ jobs:
         uses: Swatinem/rust-cache@v2
 
       - name: Build release binary
-        run: cargo build --release --bin hypershell-gpui
+        run: cargo build --release --bin hypershell
 
       - name: Package Windows ZIP
         shell: pwsh
@@ -41,7 +41,7 @@ jobs:
           $tag = if ("${{ inputs.release_tag }}" -ne "") { "${{ inputs.release_tag }}" } else { "${{ github.ref_name }}" }
           $ver = $tag.TrimStart('v')
           New-Item -ItemType Directory -Force -Path dist | Out-Null
-          Copy-Item target/release/hypershell-gpui.exe dist/HyperShell.exe
+          Copy-Item target/release/hypershell.exe dist/HyperShell.exe
           Compress-Archive -Path dist/HyperShell.exe -DestinationPath "dist/hypershell-$ver-win-x64.zip" -Force
 
       - name: Upload release artifacts

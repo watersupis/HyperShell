@@ -33,14 +33,14 @@ jobs:
         uses: Swatinem/rust-cache@v2
 
       - name: Build release binary
-        run: cargo build --release --bin hypershell-gpui
+        run: cargo build --release --bin hypershell
 
       - name: Package macOS tar.gz
         run: |
           TAG="${{ inputs.release_tag || github.ref_name }}"
           VER="${TAG#v}"
           mkdir -p dist
-          cp target/release/hypershell-gpui dist/HyperShell
+          cp target/release/hypershell dist/HyperShell
           tar -czf "dist/hypershell-${VER}-macos.tar.gz" -C dist HyperShell
 
       - name: Upload release artifacts
