@@ -1,3 +1,4 @@
+pub mod host_info;
 pub mod sftp;
 pub mod tunnel;
 
@@ -13,9 +14,11 @@ use std::time::Duration;
 use tokio::runtime::Runtime;
 use tokio::sync::mpsc as tokio_mpsc;
 
+pub use host_info::{HostSystemProperties, fetch_host_properties, fetch_host_properties_async};
+
 pub use sftp::{
-    RemoteFileEntry, sftp_download_file, sftp_list_dir, sftp_mkdir, sftp_read_file, sftp_remove,
-    sftp_upload_file, sftp_write_file,
+    RemoteFileEntry, sftp_chmod, sftp_download_file, sftp_list_dir, sftp_mkdir, sftp_read_file,
+    sftp_remove, sftp_rename, sftp_upload_file, sftp_write_file,
 };
 pub use tunnel::{TunnelHandle, start_local_tunnel};
 
@@ -44,7 +47,7 @@ impl client::Handler for SshClientHandler {
     }
 }
 
-fn expand_tilde(raw: &str) -> PathBuf {
+pub(crate) fn expand_tilde(raw: &str) -> PathBuf {
     if let Some(rest) = raw.strip_prefix("~/").or_else(|| raw.strip_prefix("~\\")) {
         if let Some(home) = dirs::home_dir() {
             return home.join(rest);

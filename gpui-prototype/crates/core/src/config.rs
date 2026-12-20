@@ -2,7 +2,7 @@ use crate::i18n::Locale;
 use crate::theme::ThemeId;
 use serde::{Deserialize, Serialize};
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SshHostEntry {
@@ -130,6 +130,245 @@ impl Default for McpSettings {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FileTypeMapping {
+    pub extension: String,
+    #[serde(default)]
+    pub label_zh: String,
+    #[serde(default)]
+    pub label_en: String,
+    /// Legacy single-language field kept for backward compatibility.
+    #[serde(default)]
+    pub label: String,
+}
+
+impl FileTypeMapping {
+    pub fn display_label(&self, locale: Locale) -> &str {
+        match locale {
+            Locale::ZhCn => {
+                if !self.label_zh.trim().is_empty() {
+                    self.label_zh.trim()
+                } else if !self.label.trim().is_empty() {
+                    self.label.trim()
+                } else {
+                    self.label_en.trim()
+                }
+            }
+            Locale::En => {
+                if !self.label_en.trim().is_empty() {
+                    self.label_en.trim()
+                } else if !self.label.trim().is_empty() {
+                    self.label.trim()
+                } else {
+                    self.label_zh.trim()
+                }
+            }
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SftpSettings {
+    #[serde(default)]
+    pub default_local_dir: String,
+    #[serde(default)]
+    pub default_remote_dir: String,
+    #[serde(default = "default_max_concurrent_transfers")]
+    pub max_concurrent_transfers: u32,
+    #[serde(default = "default_true")]
+    pub enable_resume: bool,
+    #[serde(default = "default_chunk_size_kb")]
+    pub chunk_size_kb: u32,
+    #[serde(default)]
+    pub backup_dir: String,
+    #[serde(default = "default_file_type_mappings")]
+    pub file_type_mappings: Vec<FileTypeMapping>,
+}
+
+fn default_max_concurrent_transfers() -> u32 {
+    3
+}
+
+fn default_chunk_size_kb() -> u32 {
+    256
+}
+
+pub fn default_file_type_mappings() -> Vec<FileTypeMapping> {
+    const DEFAULTS: &[(&str, &str, &str)] = &[
+        (".rs", "Rust 源码", "Rust Source"),
+        (".ts", "TypeScript", "TypeScript"),
+        (".tsx", "TypeScript", "TypeScript JSX"),
+        (".js", "JavaScript", "JavaScript"),
+        (".jsx", "JavaScript", "JavaScript JSX"),
+        (".py", "Python 脚本", "Python Script"),
+        (".json", "JSON 配置", "JSON File"),
+        (".toml", "TOML 配置", "TOML Config"),
+        (".yaml", "YAML 配置", "YAML Config"),
+        (".yml", "YAML 配置", "YAML Config"),
+        (".md", "Markdown 文档", "Markdown"),
+        (".sh", "Shell 脚本", "Shell Script"),
+        (".log", "日志文件", "Log File"),
+        (".zip", "压缩归档", "ZIP Archive"),
+        (".tar", "压缩归档", "TAR Archive"),
+        (".gz", "压缩归档", "GZIP Archive"),
+        (".tgz", "压缩归档", "TGZ Archive"),
+        (".bz2", "压缩归档", "BZ2 Archive"),
+        (".xz", "压缩归档", "XZ Archive"),
+        (".7z", "压缩归档", "7Z Archive"),
+        (".png", "图片", "PNG Image"),
+        (".jpg", "图片", "JPEG Image"),
+        (".jpeg", "图片", "JPEG Image"),
+        (".gif", "图片", "GIF Image"),
+        (".svg", "矢量图", "SVG Image"),
+        (".webp", "图片", "WebP Image"),
+        (".pdf", "PDF 文档", "PDF Document"),
+        (".sql", "SQL 脚本", "SQL Script"),
+        (".conf", "配置文件", "Config File"),
+        (".ini", "配置文件", "INI Config"),
+        (".env", "环境变量", "Env File"),
+    ];
+    DEFAULTS
+        .iter()
+        .map(|(ext, zh, en)| FileTypeMapping {
+            extension: (*ext).to_string(),
+            label_zh: (*zh).to_string(),
+            label_en: (*en).to_string(),
+            label: (*zh).to_string(),
+        })
+        .collect()
+}
+
+impl Default for SftpSettings {
+    fn default() -> Self {
+        Self {
+            default_local_dir: String::new(),
+            default_remote_dir: String::new(),
+            max_concurrent_transfers: default_max_concurrent_transfers(),
+            enable_resume: true,
+            chunk_size_kb: default_chunk_size_kb(),
+            backup_dir: String::new(),
+            file_type_mappings: default_file_type_mappings(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct HostExtraConfig {
+    #[serde(default)]
+    pub auth_method: String, // "key" | "password" | "agent"
+    #[serde(default)]
+    pub tags: Vec<String>,
+    #[serde(default)]
+    pub env_vars: Vec<(String, String)>,
+    #[serde(default)]
+    pub proxy_jump: String,
+    #[serde(default)]
+    pub keepalive_secs: Option<u32>,
+    #[serde(default)]
+    pub auto_reconnect: bool,
+    #[serde(default)]
+    pub detect_tmux: bool,
+    #[serde(default = "default_true")]
+    pub show_running_cmd: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CustomLocalProfile {
+    pub id: String,
+    pub name: String,
+    pub executable: String,
+    #[serde(default)]
+    pub args: String,
+    #[serde(default)]
+    pub starting_dir: String,
+    #[serde(default)]
+    pub claude_code_session: bool,
+    #[serde(default)]
+    pub icon: String, // "pwsh" | "cmd" | "wsl" | "terminal" | "shell"
+    #[serde(default)]
+    pub color: String,
+    #[serde(default)]
+    pub env_vars: Vec<(String, String)>,
+}
+
+impl SftpSettings {
+    pub fn resolved_backup_dir(&self) -> PathBuf {
+        let trimmed = self.backup_dir.trim();
+        if trimmed.is_empty() {
+            return dirs::home_dir()
+                .unwrap_or_else(|| PathBuf::from("."))
+                .join(".hypershell")
+                .join("backups");
+        }
+        if let Some(rest) = trimmed
+            .strip_prefix("~/")
+            .or_else(|| trimmed.strip_prefix("~\\"))
+        {
+            if let Some(home) = dirs::home_dir() {
+                return home.join(rest);
+            }
+        }
+        PathBuf::from(trimmed)
+    }
+}
+
+pub fn resolve_file_type_label(
+    name: &str,
+    is_dir: bool,
+    locale: Locale,
+    mappings: &[FileTypeMapping],
+) -> String {
+    if is_dir {
+        return match locale {
+            Locale::ZhCn => "文件夹".to_string(),
+            Locale::En => "Folder".to_string(),
+        };
+    }
+
+    let generic_file = || match locale {
+        Locale::ZhCn => "文件".to_string(),
+        Locale::En => "File".to_string(),
+    };
+
+    let (ext_lower, is_dotfile_only) = match Path::new(name).extension().and_then(|e| e.to_str()) {
+        Some(ext) if !ext.is_empty() => (ext.to_ascii_lowercase(), false),
+        _ => {
+            if let Some(rest) = name.strip_prefix('.') {
+                if !rest.is_empty() && !rest.contains('.') {
+                    (rest.to_ascii_lowercase(), true)
+                } else {
+                    return generic_file();
+                }
+            } else {
+                return generic_file();
+            }
+        }
+    };
+
+    for mapping in mappings {
+        let candidate = mapping
+            .extension
+            .trim()
+            .trim_start_matches('.')
+            .to_ascii_lowercase();
+        if !candidate.is_empty() && candidate == ext_lower {
+            let lbl = mapping.display_label(locale);
+            if !lbl.is_empty() {
+                return lbl.to_string();
+            }
+        }
+    }
+
+    if is_dotfile_only {
+        generic_file()
+    } else {
+        match locale {
+            Locale::ZhCn => format!("{} 文件", ext_lower.to_ascii_uppercase()),
+            Locale::En => format!("{} File", ext_lower.to_ascii_uppercase()),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SavedSessionTab {
     pub kind: String, // "local" | "ssh" | "sftp"
@@ -186,6 +425,8 @@ pub struct AppSettings {
     #[serde(default = "default_chunk_threads")]
     pub sftp_chunk_threads: u8,
     #[serde(default)]
+    pub sftp: SftpSettings,
+    #[serde(default)]
     pub mcp: McpSettings,
     #[serde(default)]
     pub disabled_plugins: Vec<String>,
@@ -193,6 +434,12 @@ pub struct AppSettings {
     pub hidden_local_shells: Vec<String>,
     #[serde(default)]
     pub saved_sessions: Vec<SavedSessionTab>,
+    #[serde(default)]
+    pub host_extras: std::collections::HashMap<String, HostExtraConfig>,
+    #[serde(default)]
+    pub host_tags_catalog: Vec<String>,
+    #[serde(default)]
+    pub custom_local_profiles: Vec<CustomLocalProfile>,
 }
 
 fn default_cache_ttl() -> u32 {
@@ -248,10 +495,14 @@ impl Default for AppSettings {
             sftp_auto_hide_transfers: true,
             sftp_file_concurrency: default_file_concurrency(),
             sftp_chunk_threads: default_chunk_threads(),
+            sftp: SftpSettings::default(),
             mcp: McpSettings::default(),
             disabled_plugins: Vec::new(),
             hidden_local_shells: Vec::new(),
             saved_sessions: Vec::new(),
+            host_extras: std::collections::HashMap::new(),
+            host_tags_catalog: Vec::new(),
+            custom_local_profiles: Vec::new(),
         }
     }
 }

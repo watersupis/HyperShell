@@ -12,6 +12,16 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use uuid::Uuid;
 
+#[derive(Debug, Clone)]
+pub struct ConnectionHistoryEntry {
+    pub id: i64,
+    pub host_id: Option<String>,
+    pub host_name: String,
+    pub target: String,
+    pub kind: String,
+    pub connected_at: String,
+}
+
 #[derive(Clone)]
 pub struct Storage {
     conn: Arc<Mutex<Connection>>,
@@ -81,6 +91,11 @@ impl Storage {
                 target TEXT NOT NULL,
                 kind TEXT NOT NULL,
                 connected_at TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS host_properties (
+                host_id TEXT PRIMARY KEY,
+                json_data TEXT NOT NULL,
+                updated_at TEXT NOT NULL
             );",
         )?;
 
@@ -462,5 +477,85 @@ impl Storage {
             params![host_id, host_name, target, kind, now],
         )?;
         Ok(())
+    }
+
+    pub fn list_connection_history(
+        &self,
+        host_id: Option<&str>,
+        limit: usize,
+    ) -> Result<Vec<ConnectionHistoryEntry>> {
+        let guard = self.conn.lock();
+        let mut list = Vec::new();
+        if let Some(hid) = host_id {
+            let mut stmt = guard.prepare(
+                "SELECT id, host_id, host_name, target, kind, connected_at
+                 FROM connection_history WHERE host_id = ?1 ORDER BY id DESC LIMIT ?2",
+            )?;
+            let rows = stmt.query_map(params![hid, limit as i64], |row| {
+                Ok(ConnectionHistoryEntry {
+                    id: row.get(0)?,
+                    host_id: row.get(1)?,
+                    host_name: row.get(2)?,
+                    target: row.get(3)?,
+                    kind: row.get(4)?,
+                    connected_at: row.get(5)?,
+                })
+            })?;
+            for item in rows {
+                list.push(item?);
+            }
+        } else {
+            let mut stmt = guard.prepare(
+                "SELECT id, host_id, host_name, target, kind, connected_at
+                 FROM connection_history ORDER BY id DESC LIMIT ?1",
+            )?;
+            let rows = stmt.query_map(params![limit as i64], |row| {
+                Ok(ConnectionHistoryEntry {
+                    id: row.get(0)?,
+                    host_id: row.get(1)?,
+                    host_name: row.get(2)?,
+                    target: row.get(3)?,
+                    kind: row.get(4)?,
+                    connected_at: row.get(5)?,
+                })
+            })?;
+            for item in rows {
+                list.push(item?);
+            }
+        }
+        Ok(list)
+    }
+
+    pub fn clear_connection_history(&self, host_id: Option<&str>) -> Result<()> {
+        let guard = self.conn.lock();
+        if let Some(hid) = host_id {
+            guard.execute("DELETE FROM connection_history WHERE host_id = ?1", params![hid])?;
+        } else {
+            guard.execute("DELETE FROM connection_history", [])?;
+        }
+        Ok(())
+    }
+
+    pub fn save_host_properties(&self, host_id: &str, json_data: &str) -> Result<()> {
+        let now = Local::now().format("%Y-%m-%d %H:%M:%S").to_string();
+        self.conn.lock().execute(
+            "INSERT INTO host_properties (host_id, json_data, updated_at)
+             VALUES (?1, ?2, ?3)
+             ON CONFLICT(host_id) DO UPDATE SET
+                json_data = excluded.json_data,
+                updated_at = excluded.updated_at",
+            params![host_id, json_data, now],
+        )?;
+        Ok(())
+    }
+
+    pub fn load_host_properties(&self, host_id: &str) -> Result<Option<String>> {
+        let guard = self.conn.lock();
+        let mut stmt = guard.prepare("SELECT json_data FROM host_properties WHERE host_id = ?1")?;
+        let mut rows = stmt.query_map(params![host_id], |row| row.get::<_, String>(0))?;
+        match rows.next() {
+            Some(row) => Ok(Some(row?)),
+            None => Ok(None),
+        }
     }
 }

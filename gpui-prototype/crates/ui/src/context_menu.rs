@@ -1,22 +1,32 @@
 use crate::icons::{
-    ICON_ACTIVITY, ICON_COPY, ICON_DOCKER, ICON_EDIT, ICON_FOLDER, ICON_NETWORK, ICON_PLAY,
-    ICON_REFRESH, ICON_SETTINGS, ICON_TERMINAL, ICON_TRASH, icon,
+    ICON_ACTIVITY, ICON_ARCHIVE, ICON_BOOKMARK, ICON_CLIPBOARD, ICON_CLOCK, ICON_COPY, ICON_DOCKER,
+    ICON_EDIT, ICON_FOLDER, ICON_HISTORY, ICON_LINK, ICON_NETWORK, ICON_PLAY, ICON_SCISSORS,
+    ICON_SETTINGS, ICON_SYNC, ICON_TERMINAL, ICON_TRASH, icon,
 };
 use crate::workspace::{HyperShellWorkspace, parse_hex_color};
 
 fn menu_icon_for(label: &str) -> Option<&'static str> {
     let l = label.trim();
     Some(match l {
-        s if s.starts_with("连接历史") => ICON_REFRESH,
+        s if s.starts_with("上次连接") => ICON_CLOCK,
+        s if s.starts_with("连接历史") => ICON_HISTORY,
         s if s.starts_with("连接") => ICON_PLAY,
+        s if s.starts_with("在此处打开终端") => ICON_TERMINAL,
+        s if s.starts_with("下载") || s.starts_with("上传") => ICON_SYNC,
+        s if s.starts_with("剪切") => ICON_SCISSORS,
+        s if s.starts_with("粘贴") => ICON_CLIPBOARD,
         s if s.starts_with("编辑") || s.starts_with("重命名") => ICON_EDIT,
         s if s.starts_with("复制 SSH") => ICON_TERMINAL,
+        s if s.starts_with("复制相对路径") || s.starts_with("复制路径") => ICON_LINK,
         s if s.starts_with("复制") => ICON_COPY,
+        s if s.starts_with("解压") || s.starts_with("压缩") => ICON_ARCHIVE,
+        s if s.starts_with("收藏") => ICON_BOOKMARK,
         s if s.starts_with("SFTP") => ICON_FOLDER,
         s if s.starts_with("Docker") => ICON_DOCKER,
         s if s.starts_with("进程") => ICON_NETWORK,
         s if s.starts_with("删除") => ICON_TRASH,
         s if s.starts_with("属性") => ICON_SETTINGS,
+        s if s.starts_with("在资源管理器") => ICON_FOLDER,
         s if s.starts_with("添加到主机监控") => ICON_ACTIVITY,
         _ => return None,
     })
@@ -34,6 +44,7 @@ const MENU_COLORS: &[&str] = &[
 
 #[derive(Clone)]
 pub(crate) enum ContextAction {
+    Noop,
     // Host actions
     OpenSshHost(String),
     OpenSftpHost(String),
@@ -44,11 +55,18 @@ pub(crate) enum ContextAction {
     DuplicateHost(String),
     SetHostColor(String, String),
     CopyText(String),
+    #[allow(dead_code)]
     OpenLogs,
     ShowHostInfo(String),
+    ShowHostHistory(String),
     DeleteHost(String),
+    ExportHostsJson,
+    ExportHostsCsv,
+    ExportHostsSshConfig,
+    ImportSshHosts,
     // Local shell actions
     OpenLocalShell(String, bool),
+    EditLocalShell(String),
     ToggleHideLocalShell(String),
     // Tab actions
     CloseTab(usize),
@@ -56,14 +74,49 @@ pub(crate) enum ContextAction {
     CloseTabsRight(usize),
     SplitTabRight(usize),
     SplitTabDown(usize),
+    MoveTabToPane(usize, usize),
     SetTabColor(usize, Option<u32>),
     // SFTP actions
     SftpEnterOrPreview(usize, String, bool),
     SftpDownload(usize, String, String),
+    #[allow(dead_code)]
     SftpUpload(usize, std::path::PathBuf),
+    #[allow(dead_code)]
     SftpDelete(usize, String, bool),
+    SftpRenamePrompt {
+        tab_id: usize,
+        is_remote: bool,
+        old_path: String,
+        current_name: String,
+    },
+    SftpRemotePropsPrompt(usize, hypershell_plugins::sftp::RemoteFileEntry),
+    SftpRevealLocal(std::path::PathBuf),
+    #[allow(dead_code)]
+    SftpLocalMkdirOpen(usize),
+    #[allow(dead_code)]
+    SftpDeleteLocal(usize, std::path::PathBuf, bool),
+    SftpOpenTerminalAt(usize, String),
+    SftpEditRemote(usize, String),
+    SftpCopySelected(usize, bool),
+    SftpPasteHere(usize),
+    SftpExtractRemote(usize, String, bool),
+    SftpCompressRemote(usize, Vec<String>),
+    SftpBookmarkDir(usize, String, bool),
+    SftpBookmarkLocalDir(std::path::PathBuf, bool),
+    SftpOpenLocalItem(usize, std::path::PathBuf, bool),
+    SftpUploadBatch(usize, Vec<(std::path::PathBuf, String, u64)>),
+    SftpDeleteConfirm(usize, bool, Vec<(String, bool)>),
     // Process & Port actions
     OpsInspectPid(u32),
+    OpsInspectPort {
+        pid: Option<u32>,
+        proto: String,
+        local_addr: String,
+        port: String,
+        program: String,
+        pid_str: String,
+        state: String,
+    },
     OpsJumpToPid(u32),
     OpsKillPid(u32, bool),
 }
@@ -140,6 +193,21 @@ impl HyperShellWorkspace {
     ) {
         self.context_menu = None;
         match action {
+            ContextAction::Noop => {
+                return;
+            }
+            ContextAction::ExportHostsJson => {
+                self.export_hosts_as_json(cx);
+            }
+            ContextAction::ExportHostsCsv => {
+                self.export_hosts_as_csv(cx);
+            }
+            ContextAction::ExportHostsSshConfig => {
+                self.export_hosts_as_ssh_config(cx);
+            }
+            ContextAction::ImportSshHosts => {
+                self.import_ssh_hosts_from_dialog(cx);
+            }
             ContextAction::OpenSshHost(host_id) => {
                 if let Some(host) = self.ssh_hosts.iter().find(|h| h.id == host_id).cloned() {
                     self.open_ssh_tab(host, window, cx);
@@ -202,13 +270,11 @@ impl HyperShellWorkspace {
                 );
             }
             ContextAction::ShowHostInfo(host_id) => {
-                if let Some(h) = self.ssh_hosts.iter().find(|h| h.id == host_id) {
-                    self.status_message = format!(
-                        "属性 · {} — {}@{}:{} · 分组 {}",
-                        h.name, h.username, h.hostname, h.port, h.group_name
-                    )
-                    .into();
-                }
+                self.load_cached_host_properties(&host_id);
+                self.modal = crate::workspace::ActiveModal::HostProperties(host_id);
+            }
+            ContextAction::ShowHostHistory(host_id) => {
+                self.modal = crate::workspace::ActiveModal::ConnectionHistory(Some(host_id));
             }
             ContextAction::CopyText(text) => {
                 if let Ok(mut cb) = arboard::Clipboard::new() {
@@ -230,6 +296,9 @@ impl HyperShellWorkspace {
                 {
                     self.open_local_tab(shell, as_split, window, cx);
                 }
+            }
+            ContextAction::EditLocalShell(shell_id) => {
+                self.open_local_profile_form(Some(&shell_id), window, cx);
             }
             ContextAction::ToggleHideLocalShell(shell_id) => {
                 if let Some(pos) = self
@@ -267,14 +336,13 @@ impl HyperShellWorkspace {
                 }
             }
             ContextAction::SplitTabRight(tab_id) => {
-                self.split_vertical = false;
-                self.select_tab(tab_id, window, cx);
-                self.toggle_split(window, cx);
+                self.split_pane_with_tab(tab_id, false, window, cx);
             }
             ContextAction::SplitTabDown(tab_id) => {
-                self.split_vertical = true;
-                self.select_tab(tab_id, window, cx);
-                self.toggle_split(window, cx);
+                self.split_pane_with_tab(tab_id, true, window, cx);
+            }
+            ContextAction::MoveTabToPane(tab_id, target_pane_id) => {
+                self.move_tab_to_pane(tab_id, target_pane_id, window, cx);
             }
             ContextAction::SetTabColor(tab_id, color) => {
                 if let Some(tab) = self.tabs.iter_mut().find(|t| t.id == tab_id) {
@@ -285,7 +353,16 @@ impl HyperShellWorkspace {
             ContextAction::SftpEnterOrPreview(tab_id, rpath, is_dir) => {
                 if is_dir {
                     if let Some(s) = self.sftp_state_mut(tab_id) {
-                        s.remote_dir = rpath;
+                        if s.remote_dir != rpath {
+                            s.remote_history.truncate(s.remote_history_idx + 1);
+                            s.remote_history.push(rpath.clone());
+                            s.remote_history_idx = s.remote_history.len().saturating_sub(1);
+                            s.remote_dir = rpath.clone();
+                            s.selected_remote = None;
+                            s.selected_remote_set.clear();
+                        }
+                        let inp = s.remote_path_input.clone();
+                        inp.update(cx, |i, cx| i.set_value(rpath, cx));
                     }
                     self.sftp_refresh_remote(tab_id, cx);
                 } else {
@@ -301,9 +378,173 @@ impl HyperShellWorkspace {
             ContextAction::SftpDelete(tab_id, rpath, is_dir) => {
                 self.sftp_delete_remote(tab_id, rpath, is_dir, cx);
             }
+            ContextAction::SftpRenamePrompt {
+                tab_id,
+                is_remote,
+                old_path,
+                current_name,
+            } => {
+                self.open_sftp_rename_modal(tab_id, is_remote, old_path, current_name, window, cx);
+            }
+            ContextAction::SftpRemotePropsPrompt(tab_id, entry) => {
+                self.open_sftp_remote_props_modal(tab_id, entry, window, cx);
+            }
+            ContextAction::SftpRevealLocal(path) => {
+                self.reveal_in_explorer(&path, cx);
+            }
+            ContextAction::SftpLocalMkdirOpen(tab_id) => {
+                if let Some(s) = self.sftp_state_mut(tab_id) {
+                    s.local_mkdir_open = true;
+                }
+            }
+            ContextAction::SftpDeleteLocal(tab_id, path, is_dir) => {
+                self.sftp_delete_local(tab_id, path, is_dir, cx);
+            }
+            ContextAction::SftpOpenTerminalAt(tab_id, dir) => {
+                self.sftp_open_terminal_at(tab_id, dir, window, cx);
+            }
+            ContextAction::SftpEditRemote(tab_id, remote_path) => {
+                self.sftp_preview_remote_file(tab_id, remote_path, cx);
+                if let Some(s) = self.sftp_state_mut(tab_id) {
+                    s.preview_editing = true;
+                }
+            }
+            ContextAction::SftpCopySelected(tab_id, is_cut) => {
+                self.sftp_copy_selected(tab_id, is_cut, cx);
+            }
+            ContextAction::SftpPasteHere(tab_id) => {
+                self.sftp_paste(tab_id, cx);
+            }
+            ContextAction::SftpExtractRemote(tab_id, archive_path, into_subdir) => {
+                self.sftp_extract_remote(tab_id, archive_path, into_subdir, cx);
+            }
+            ContextAction::SftpCompressRemote(tab_id, names) => {
+                self.sftp_compress_remote(tab_id, names, cx);
+            }
+            ContextAction::SftpBookmarkDir(tab_id, dir_path, is_dir) => {
+                if let Some(Some(hid)) = self.sftp_state(tab_id).map(|s| s.host_id.clone()) {
+                    if !self
+                        .sftp_bookmarks
+                        .iter()
+                        .any(|b| !b.is_local && b.host_id == hid && b.path == dir_path)
+                    {
+                        self.sftp_bookmarks.push(crate::workspace::SftpBookmark {
+                            host_id: hid,
+                            path: dir_path.clone(),
+                            is_local: false,
+                            is_dir,
+                        });
+                        crate::workspace::save_sftp_bookmarks(&self.sftp_bookmarks);
+                        self.push_toast(
+                            crate::toast::ToastLevel::Success,
+                            if is_dir { "已收藏远程文件夹" } else { "已收藏远程文件" },
+                            dir_path,
+                            cx,
+                        );
+                    } else {
+                        self.push_toast(
+                            crate::toast::ToastLevel::Info,
+                            "已在书签中",
+                            dir_path,
+                            cx,
+                        );
+                    }
+                }
+            }
+            ContextAction::SftpBookmarkLocalDir(dir_path, is_dir) => {
+                let path_str = dir_path.display().to_string();
+                if !self
+                    .sftp_bookmarks
+                    .iter()
+                    .any(|b| b.is_local && b.path == path_str)
+                {
+                    self.sftp_bookmarks.push(crate::workspace::SftpBookmark {
+                        host_id: "local".into(),
+                        path: path_str.clone(),
+                        is_local: true,
+                        is_dir,
+                    });
+                    crate::workspace::save_sftp_bookmarks(&self.sftp_bookmarks);
+                    self.push_toast(
+                        crate::toast::ToastLevel::Success,
+                        if is_dir { "已收藏本地文件夹" } else { "已收藏本地文件" },
+                        path_str,
+                        cx,
+                    );
+                } else {
+                    self.push_toast(
+                        crate::toast::ToastLevel::Info,
+                        "已在本地书签中",
+                        path_str,
+                        cx,
+                    );
+                }
+            }
+            ContextAction::SftpOpenLocalItem(tab_id, path, is_dir) => {
+                if is_dir {
+                    if let Some(s) = self.sftp_state_mut(tab_id) {
+                        if s.local_dir != path {
+                            s.local_history.truncate(s.local_history_idx + 1);
+                            s.local_history.push(path.clone());
+                            s.local_history_idx = s.local_history.len().saturating_sub(1);
+                            s.local_dir = path.clone();
+                            s.selected_local = None;
+                            s.selected_local_set.clear();
+                        }
+                        s.local_entries = crate::workspace::list_local_dir(&path);
+                        let disp = path.display().to_string();
+                        let inp = s.local_path_input.clone();
+                        inp.update(cx, |i, cx| i.set_value(disp, cx));
+                    }
+                } else {
+                    #[cfg(target_os = "windows")]
+                    {
+                        let _ = std::process::Command::new("cmd")
+                            .args(["/C", "start", "", &path.display().to_string()])
+                            .spawn();
+                    }
+                    #[cfg(not(target_os = "windows"))]
+                    {
+                        let _ = std::process::Command::new("xdg-open").arg(&path).spawn();
+                    }
+                }
+            }
+            ContextAction::SftpUploadBatch(tab_id, items) => {
+                let target_dir = self
+                    .sftp_state(tab_id)
+                    .map(|s| s.remote_dir.clone())
+                    .unwrap_or_else(|| "/".into());
+                self.sftp_queue_local_paths_upload(tab_id, target_dir, items, cx);
+            }
+            ContextAction::SftpDeleteConfirm(tab_id, is_remote, items) => {
+                self.sftp_open_delete_confirm(tab_id, is_remote, items, cx);
+            }
             ContextAction::OpsInspectPid(pid) => {
                 self.ops_state.selected_pid = Some(pid);
-                self.ops_inspect_pid(pid, cx);
+                self.ops_open_pid_detail_modal(pid, cx);
+            }
+            ContextAction::OpsInspectPort {
+                pid,
+                proto,
+                local_addr,
+                port,
+                program,
+                pid_str,
+                state,
+            } => {
+                if let Some(p) = pid {
+                    self.ops_state.selected_pid = Some(p);
+                }
+                self.ops_open_port_detail_modal(
+                    pid,
+                    proto,
+                    local_addr,
+                    port,
+                    program,
+                    pid_str,
+                    state,
+                    cx,
+                );
             }
             ContextAction::OpsJumpToPid(pid) => {
                 self.ops_state.sub_tab = crate::workspace::OpsSubTab::Processes;
@@ -366,12 +607,15 @@ impl HyperShellWorkspace {
             .flex()
             .flex_col()
             .overflow_y_scroll()
+            .occlude()
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
 
         let mut host_color_rendered = false;
         for (idx, item) in menu.items.iter().enumerate() {
-            // Render host color picker right before "连接历史" to match Electron host menu order
-            if !host_color_rendered && item.label == "连接历史" {
+            // Render host color picker right before "上次连接" / "连接历史" to match Electron host menu order
+            if !host_color_rendered
+                && (item.label.starts_with("上次连接") || item.label == "连接历史")
+            {
                 if let Some(ref hid) = menu.color_picker_host_id {
                     host_color_rendered = true;
                     let mut dots = div().flex().items_center().gap(px(6.0)).px(px(12.0)).pb(px(4.0));
@@ -425,7 +669,7 @@ impl HyperShellWorkspace {
                                     this.execute_context_action(
                                         ContextAction::SetHostColor(
                                             host_id_clear.clone(),
-                                            "#059669".into(),
+                                            String::new(),
                                         ),
                                         window,
                                         cx,
@@ -451,20 +695,40 @@ impl HyperShellWorkspace {
                 list = list.child(div().my(px(3.0)).h(px(1.0)).w_full().bg(rgb(theme.border)));
             }
             let action = item.action.clone();
-            let text_col = if item.danger {
+            let is_noop = matches!(action, ContextAction::Noop);
+            let text_col = if is_noop {
+                theme.text_muted
+            } else if item.danger {
                 theme.danger
             } else {
                 theme.text_primary
             };
-            list = list.child(
-                div()
-                    .id(("ctx-item", idx))
-                    .mx(px(4.0))
-                    .px(px(10.0))
-                    .py(px(5.0))
-                    .rounded(px(4.0))
-                    .text_xs()
-                    .text_color(rgb(text_col))
+            let mut row = div()
+                .id(("ctx-item", idx))
+                .mx(px(4.0))
+                .px(px(10.0))
+                .py(px(5.0))
+                .rounded(px(4.0))
+                .text_xs()
+                .text_color(rgb(text_col))
+                .flex()
+                .items_center()
+                .gap(px(10.0))
+                .child(
+                    div()
+                        .w(px(14.0))
+                        .flex_shrink_0()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .children(
+                            menu_icon_for(&item.label)
+                                .map(|p| icon(p, 13.0, text_col)),
+                        ),
+                )
+                .child(item.label.clone());
+            if !is_noop {
+                row = row
                     .cursor_pointer()
                     .hover(move |s| s.bg(rgb(theme.bg_hover)))
                     .on_mouse_down(
@@ -473,24 +737,9 @@ impl HyperShellWorkspace {
                             cx.stop_propagation();
                             this.execute_context_action(action.clone(), window, cx);
                         }),
-                    )
-                    .flex()
-                    .items_center()
-                    .gap(px(10.0))
-                    .child(
-                        div()
-                            .w(px(14.0))
-                            .flex_shrink_0()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .children(
-                                menu_icon_for(&item.label)
-                                    .map(|p| icon(p, 13.0, text_col)),
-                            ),
-                    )
-                    .child(item.label.clone()),
-            );
+                    );
+            }
+            list = list.child(row);
         }
 
         // Inline 8-color dot picker fallback if not already rendered inline
@@ -547,7 +796,7 @@ impl HyperShellWorkspace {
                             this.execute_context_action(
                                 ContextAction::SetHostColor(
                                     host_id_clear.clone(),
-                                    "#059669".into(),
+                                    String::new(),
                                 ),
                                 window,
                                 cx,
@@ -641,6 +890,7 @@ impl HyperShellWorkspace {
             div()
                 .absolute()
                 .inset_0()
+                .occlude()
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(|this, _ev, _window, cx| {

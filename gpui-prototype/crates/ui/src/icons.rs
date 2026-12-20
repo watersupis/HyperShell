@@ -48,6 +48,22 @@ pub const ICON_FOLDER_SOLID: &str = "icons/folder-solid.svg";
 pub const ICON_ARROW_LEFT: &str = "icons/arrow-left.svg";
 pub const ICON_ARROW_RIGHT: &str = "icons/arrow-right.svg";
 pub const ICON_ARROW_UP: &str = "icons/arrow-up.svg";
+pub const ICON_SCISSORS: &str = "icons/scissors.svg";
+pub const ICON_CLIPBOARD: &str = "icons/clipboard.svg";
+pub const ICON_FILE_PLUS: &str = "icons/file-plus.svg";
+pub const ICON_SYNC: &str = "icons/sync.svg";
+pub const ICON_EYE: &str = "icons/eye.svg";
+pub const ICON_EYE_OFF: &str = "icons/eye-off.svg";
+pub const ICON_MORE_HORIZONTAL: &str = "icons/more-horizontal.svg";
+pub const ICON_UNDO: &str = "icons/undo.svg";
+pub const ICON_COLUMNS: &str = "icons/columns.svg";
+pub const ICON_BOOKMARK: &str = "icons/bookmark.svg";
+pub const ICON_TRANSFER: &str = "icons/transfer.svg";
+pub const ICON_DISCONNECT: &str = "icons/disconnect.svg";
+pub const ICON_ARCHIVE: &str = "icons/archive.svg";
+pub const ICON_LINK: &str = "icons/link.svg";
+pub const ICON_CLOCK: &str = "icons/clock.svg";
+pub const ICON_HISTORY: &str = "icons/history.svg";
 
 pub struct EmbeddedAssets;
 
@@ -101,6 +117,22 @@ impl AssetSource for EmbeddedAssets {
             ICON_ARROW_RIGHT => Some(br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>"##),
             ICON_ARROW_UP => Some(br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/></svg>"##),
             ICON_PAUSE => Some(br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="9" y1="5" x2="9" y2="19"/><line x1="15" y1="5" x2="15" y2="19"/></svg>"##),
+            ICON_SCISSORS => Some(br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><line x1="20" y1="4" x2="8.12" y2="15.88"/><line x1="14.47" y1="14.48" x2="20" y2="20"/><line x1="8.12" y1="8.12" x2="12" y2="12"/></svg>"##),
+            ICON_CLIPBOARD => Some(br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="8" y="2" width="8" height="4" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/></svg>"##),
+            ICON_FILE_PLUS => Some(br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="12" y1="18" x2="12" y2="12"/><line x1="9" y1="15" x2="15" y2="15"/></svg>"##),
+            ICON_SYNC => Some(br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M7 7h13m0 0-4-4m4 4-4 4"/><path d="M17 17H4m0 0 4 4m-4-4 4-4"/></svg>"##),
+            ICON_EYE => Some(br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>"##),
+            ICON_EYE_OFF => Some(br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9.88 9.88a3 3 0 1 0 4.24 4.24"/><path d="M10.73 5.08A10.43 10.43 0 0 1 12 5c7 0 10 7 10 7a13.16 13.16 0 0 1-1.67 2.68"/><path d="M6.61 6.61A13.526 13.526 0 0 0 2 12s3 7 10 7a9.74 9.74 0 0 0 5.39-1.61"/><line x1="2" y1="2" x2="22" y2="22"/></svg>"##),
+            ICON_MORE_HORIZONTAL => Some(br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" stroke="none"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></svg>"##),
+            ICON_UNDO => Some(br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7v6h6"/><path d="M21 17a9 9 0 0 0-9-9 9 9 0 0 0-6 2.3L3 13"/></svg>"##),
+            ICON_COLUMNS => Some(br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="12" y1="3" x2="12" y2="21"/></svg>"##),
+            ICON_BOOKMARK => Some(br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16z"/></svg>"##),
+            ICON_TRANSFER => Some(br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M17 3v18"/><path d="m13 7 4-4 4 4"/><path d="M7 21V3"/><path d="m3 17 4 4 4-4"/></svg>"##),
+            ICON_DISCONNECT => Some(br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>"##),
+            ICON_ARCHIVE => Some(br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="5" rx="1"/><path d="M4 9v9a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9"/><path d="M10 13h4"/></svg>"##),
+            ICON_LINK => Some(br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>"##),
+            ICON_CLOCK => Some(br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15.5 14"/></svg>"##),
+            ICON_HISTORY => Some(br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/><polyline points="12 7 12 12 15.5 14"/></svg>"##),
             _ => None,
         };
         Ok(data.map(Cow::Borrowed))
@@ -155,6 +187,22 @@ impl AssetSource for EmbeddedAssets {
             ICON_ARROW_LEFT.into(),
             ICON_ARROW_RIGHT.into(),
             ICON_ARROW_UP.into(),
+            ICON_SCISSORS.into(),
+            ICON_CLIPBOARD.into(),
+            ICON_FILE_PLUS.into(),
+            ICON_SYNC.into(),
+            ICON_EYE.into(),
+            ICON_EYE_OFF.into(),
+            ICON_MORE_HORIZONTAL.into(),
+            ICON_UNDO.into(),
+            ICON_COLUMNS.into(),
+            ICON_BOOKMARK.into(),
+            ICON_TRANSFER.into(),
+            ICON_DISCONNECT.into(),
+            ICON_ARCHIVE.into(),
+            ICON_LINK.into(),
+            ICON_CLOCK.into(),
+            ICON_HISTORY.into(),
         ])
     }
 }
