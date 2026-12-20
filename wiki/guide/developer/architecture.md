@@ -1,35 +1,42 @@
 # 架构与代码地图
 
-## 运行模型
+HyperShell 采用标准 Cargo Workspace 分层结构，将核心领域模型、存储、终端、SSH/SFTP、MCP、插件系统与 GPUI 界面解耦。
 
-- `apps/desktop` 提供 Electron 生命周期、preload、安全边界、平台能力和插件运行时。
-- `apps/ui` 提供 React Workbench、通用布局和插件视图宿主。
-- `plugins/builtin/*` 提供随应用构建的功能模块；`plugins/external/*` 是独立打包安装的外置功能。
-- `packages/plugin-api` 与 `plugin-sdk` 提供插件契约和开发辅助；`shared`、`session-core`、`db` 提供中立共享能力。
+## Workspace 目录总览
 
-外置插件视图运行于受限 iframe，通过宿主校验的消息调用类型化 API。这是渲染和能力边界，不是独立 OS 进程。manifest 权限申请、用户授权和每次 RPC 校验共同构成访问控制；UI 插槽或 host ID 本身不授予权限。
+```text
+HyperShell/
+├── apps/
+│   └── hypershell/               # 桌面可执行入口（CLI 参数、窗口启动、图标资源）
+├── crates/
+│   ├── core/                     # AppSettings / SftpSettings / McpSettings、主题、i18n
+│   ├── storage/                  # SQLite 持久化（hosts、connection_history、host_properties、logs）
+│   ├── terminal/                 # portable-pty 本地终端探测与 alacritty_terminal 渲染视图
+│   ├── ssh/                      # russh SSH 会话、SFTP 持久连接池、断点续传、主机属性采集、隧道
+│   ├── mcp/                      # Axum 原生 HTTP MCP 服务（Bearer 鉴权）
+│   ├── plugin-api/               # 插件描述结构与扩展接口
+│   ├── plugins/                  # 内置插件注册与外置 .hsplugin 扫描/打包/安装/卸载
+│   └── ui/                       # GPUI 主工作区、SFTP 面板、模态弹窗、侧边栏、全局日志、Toast
+├── plugins/
+│   ├── builtin/                  # sftp、tunnels、mcp
+│   └── external/                 # host-monitor、process-manager、docker-manager
+└── wiki/                         # VitePress 中英文文档站
+```
 
-## Workbench 区域
+## 核心子系统设计
 
-| 区域 | 代码位置 | 职责 |
-| --- | --- | --- |
-| 应用布局与全局状态 | `apps/ui/src/workbench/shell/` | Workbench 组合、设置与全局状态 |
-| 活动栏/主侧栏 | `activity-bar/`、`primary-sidebar/` | 全局入口、主机和导航 |
-| 中央编辑区 | `editor-area/` | 标签、终端和分屏 |
-| 右侧辅助栏/底部面板 | `secondary-sidebar/`、`panel/` | 可调整区域和插件视图 |
-| 插槽与插件宿主 | `slots/`、`plugin-runtime/` | 注册契约、内置贡献和沙箱视图 |
+### 1. GPUI 工作区与分屏（`crates/ui/src/workspace.rs`）
+- 维护多标签页（`WorkspaceTab`）与递归分屏树（`SplitNode`），支持标签跨窗格拖拽与任意方向拆分。
+- 所有模态弹窗由 `ActiveModal` 统一管理并在 `crates/ui/src/modals.rs` 中渲染；通知卡片由 `crates/ui/src/toast.rs` 统一呈现。
 
-## 所有权规则
+### 2. SSH 与 SFTP 持久连接池（`crates/ssh/src/sftp.rs`）
+- 按主机维护可复用的 SFTP 会话池，显著降低高频浏览目录与文件传输的握手延迟。
+- 通过 `is_sftp_protocol_error` 严格区分协议错误（如 `Permission denied`、`No such file`）与底层连接断开，协议错误不会误驱逐健康连接。
 
-- 插件专有业务、状态、UI、主进程适配和测试放在对应插件目录。
-- 宿主平台模块只承载多个功能共用的 OS、会话、存储、安全和 IPC 服务。
-- 不在宿主中按插件 ID 分支；插件间不导入彼此私有实现。
-- 增加共享 API 时定义 schema、权限、错误行为、停用清理和测试。
+### 3. SFTP 统一传输与冲突决策（`crates/ui/src/sftp_ops.rs`、`sftp_panel.rs`）
+- `SftpTransferDirection` 统一涵盖 `Upload`、`Download`、`LocalCopy`、`LocalMove`、`RemoteCopy`、`RemoteMove`。
+- 所有传输/复制/移动均经过 `sftp_queue_transfers` 检测同名冲突，命中冲突时弹出统一决策弹窗，执行时复用居中可折叠的传输进度弹窗，并在完成后自动聚焦目标窗格、定位目标目录并选中结果文件。
+- 所有 SFTP 操作日志同步写入 `HyperShellWorkspace::global_sftp_logs` 与 SQLite 全局日志，可在全局「系统日志」页跨 SFTP 标签页生命周期执行撤销。
 
-新增功能应同时说明其所有者、调用边界和生命周期。详细目录以当前源码为准。
-
-## IPC 与数据
-
-渲染器只通过 preload 暴露的显式 API 调用主进程，不自行拼 IPC 通道。新增调用时，在 `packages/shared/src/ipc/` 定义通道和 schema，由功能所有者注册 handler 并验证输入；preload 只暴露最小 API。插件专属 handler 随插件生命周期注册和清理，不能用任意通道透传替代安全白名单。
-
-SQLite 连接、迁移框架和通用数据库设施由 `packages/db/` 管理；插件专属仓储归插件所有。新增迁移需可重复执行并覆盖旧数据库升级。详细契约见 [IPC 与进程边界](./ipc-reference) 和 [数据模型与迁移](./data-model)。
+### 4. 原生 MCP 服务（`crates/mcp/src/lib.rs`）
+- 基于 Axum 提供 `/mcp` HTTP 接口与 Bearer Token 鉴权，支持按权限开关暴露主机列表、远程命令、本地终端与 SFTP 文件工具。

@@ -1,20 +1,46 @@
+# Rust / Cargo build outputs
 /target/
 **/target/
-.mcp-trash/
+/dist/
+*.rs.bk
+*.pdb
+
+# Plugin packages
+plugins/.packages/
+plugins/**/.packages/
+*.hsplugin
+
+# Environment & secrets
 .env
 .env.*
-CLAUDE.md
-AGENTS.md
+*.pem
+*.key
+*.p12
+*.pfx
+
+# Logs & temporary files
+*.log
+*.tmp
+*.swp
+*.swo
+
+# Wiki (VitePress) cache & output
+wiki/.vitepress/cache/
+wiki/.vitepress/temp/
+wiki/.vitepress/.temp/
+wiki/.vitepress/dist/
+
+# OS & editor metadata
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/
+
+# Local agent / tool scratch directories
 .claude/
+.serena/
+.mcp-trash/
 .worktrees/
 docs/plans/
 docs/_archive/
-.DS_Store
-*.log
-plugins/.packages/
-plugins/**/.packages/
-wiki/.vitepress/cache/
-wiki/.vitepress/temp/
-wiki/.vitepress/dist/
-wiki/.vitepress/.temp/
-.serena/

@@ -1,35 +1,41 @@
 # Architecture and Code Map
 
-## Runtime model
+HyperShell is structured as a modular Cargo workspace separating core domain models, SQLite storage, terminal emulation, SSH/SFTP transports, native MCP serving, plugin management, and GPUI rendering.
 
-- `apps/desktop` provides Electron lifecycle, preload, security boundaries, platform capabilities, and the plugin runtime.
-- `apps/ui` provides the React Workbench, shared layout, and plugin view host.
-- `plugins/builtin/*` contains features shipped with the app; `plugins/external/*` contains separately packaged and installed features.
-- `packages/plugin-api` and `plugin-sdk` define plugin contracts and developer helpers; `shared`, `session-core`, and `db` provide neutral shared capabilities.
+## Workspace Layout
 
-External plugin views run in a restricted iframe and request capabilities through validated host messages. This is a rendering/capability boundary, not a separate OS process. Manifest declarations, user grants, and per-RPC checks all matter; a UI slot or host ID does not grant permission.
+```text
+HyperShell/
+├── apps/
+│   └── hypershell/               # Desktop executable entry point (CLI args, window boot, icon)
+├── crates/
+│   ├── core/                     # AppSettings / SftpSettings / McpSettings, themes, i18n
+│   ├── storage/                  # SQLite persistence (hosts, history, properties, logs)
+│   ├── terminal/                 # portable-pty shell discovery & alacritty_terminal view
+│   ├── ssh/                      # russh SSH sessions, pooled SFTP, resume, host info, tunnels
+│   ├── mcp/                      # Axum native HTTP MCP server (Bearer auth)
+│   ├── plugin-api/               # Plugin descriptors & extension traits
+│   ├── plugins/                  # Built-in & external .hsplugin discovery/packaging/install
+│   └── ui/                       # GPUI workspace, SFTP panel, modals, sidebars, logs, toasts
+├── plugins/
+│   ├── builtin/                  # sftp, tunnels, mcp
+│   └── external/                 # host-monitor, process-manager, docker-manager
+└── wiki/                         # Bilingual VitePress documentation
+```
 
-## Workbench areas
+## Key Subsystems
 
-| Area | Code location | Responsibility |
-| --- | --- | --- |
-| Application layout and global state | `apps/ui/src/workbench/shell/` | Workbench composition, settings, and global state |
-| Activity and primary sidebars | `activity-bar/`, `primary-sidebar/` | Global actions, hosts, and navigation |
-| Central editor | `editor-area/` | Tabs, terminals, and splits |
-| Secondary sidebar and panel | `secondary-sidebar/`, `panel/` | Resizable areas and plugin views |
-| Slots and plugin host | `slots/`, `plugin-runtime/` | Registration contracts, built-in contributions, and sandboxed views |
+### 1. GPUI Workspace & Split Tree (`crates/ui/src/workspace.rs`)
+- Manages multi-tab sessions (`WorkspaceTab`) and a recursive split pane tree (`SplitNode`), with drag-and-drop tab movement.
+- Centralizes modal dialogs under `ActiveModal` (`crates/ui/src/modals.rs`) and notifications under `crates/ui/src/toast.rs`.
 
-## Ownership rules
+### 2. Pooled SSH & SFTP Transport (`crates/ssh/src/sftp.rs`)
+- Maintains reusable per-host SFTP sessions to eliminate repeated handshake overhead.
+- Uses `is_sftp_protocol_error` to distinguish SFTP protocol errors (`Permission denied`, `No such file`) from transport failures so healthy pooled sessions are never evicted unnecessarily.
 
-- Put plugin-specific domain logic, state, UI, main-process adapters, and tests in the plugin directory.
-- Host platform modules are for capabilities shared across features, such as OS, session, storage, security, and IPC services.
-- Do not branch on plugin IDs in the host or import another plugin's private implementation.
-- New shared APIs need schemas, permissions, error behavior, deactivation cleanup, and tests.
+### 3. Unified SFTP Transfer & Conflict Pipeline (`crates/ui/src/sftp_ops.rs`, `sftp_panel.rs`)
+- `SftpTransferDirection` covers `Upload`, `Download`, `LocalCopy`, `LocalMove`, `RemoteCopy`, and `RemoteMove`.
+- All operations flow through `sftp_queue_transfers` for conflict detection, unified conflict resolution, centered collapsible transfer progress, post-completion pane focus & selection, and global undoable operation logging (`global_sftp_logs`).
 
-For new work, identify the owner, call boundary, and lifecycle. See [IPC and process boundaries](./ipc-reference) and [data model and migrations](./data-model) for the corresponding references. The current source tree is authoritative for paths.
-
-## IPC and persistence
-
-The renderer calls the main process only through explicit preload APIs; it must not construct arbitrary IPC channels. Add channel constants and schemas under `packages/shared/src/ipc/`, register and validate handlers with the owning feature, and expose only the smallest required API from preload. Plugin-specific handlers must follow plugin lifecycle cleanup.
-
-SQLite connections, migrations, and shared database infrastructure belong to `packages/db/`; plugin-specific repositories belong to their owning plugin. Add forward migrations that safely upgrade existing databases, and test old and fresh database paths. See the [IPC reference](./ipc-reference) and [data model guide](./data-model).
+### 4. Native MCP Server (`crates/mcp/src/lib.rs`)
+- Axum HTTP server exposing `/mcp` with Bearer authentication and configurable permissions for hosts, remote execution, local shells, and SFTP operations.

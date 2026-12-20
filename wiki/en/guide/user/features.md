@@ -1,18 +1,32 @@
 # Features and Plugins
 
-HyperShell organizes features as plugins. Availability, entry points, and permissions may change by release; use this page as a guide and check **Settings > Plugins**, the relevant package manifest, and its permission details for the installed release.
+HyperShell v0.4.0 is built natively with **Rust + GPUI**, combining SSH operations, dual-pane SFTP, local shells, a built-in MCP server, and an extensible plugin system in one GPU-accelerated desktop workbench.
 
-| Feature | What it does | Availability |
-| --- | --- | --- |
-| SSH hosts and terminals | Manage hosts, SSH sessions, tabs, and workspaces (background tabs release WebGL contexts to save memory) | Core feature |
-| Project Logs | Unified view for application, session, and plugin logs with filtering and cleanup | Core feature, accessible from the sidebar |
-| SFTP | Two-pane file browsing, transfer conflict resolution, archive extraction, sync, bookmarks, remote editing, and right-click **Open Terminal Here** | Enable under **Settings > Plugins**, then restart |
-| Local terminal | Local shells, WSL, and local profiles | Enable the built-in plugin and restart |
-| Serial | Serial profiles and terminal connections | Enable the built-in plugin and restart when requested; compatible hardware is required |
-| Session recording | Start recording from the terminal toolbar; browse, replay, and manage recordings in the library | Configure automatic recording and output folders in terminal settings; the library is a core built-in feature |
-| SSH tunnels | Local, remote, and dynamic port forwarding | Enable the built-in plugin and restart |
-| Quick Command Center | Public command library, personal snippets, command suggestions, and terminal input broadcast | Enable the built-in plugin in plugin management and restart when prompted |
-| Host Monitor | Monitor multiple connected SSH hosts on its own page; the terminal toolbar opens the current host | Install the external plugin and grant monitoring read permission |
-| Remote Process Manager | Inspect processes, ports, and Docker resources for the current SSH host in a workspace tab | Install the external plugin and grant only the required permissions |
+## Core Workbench Features
 
-Quick Command Center ships as a built-in plugin and does not need an external package. Other external plugins request permissions through their manifest. Installation does not prove that every advertised feature is implemented, and granted access is limited to declared capabilities. Review the publisher, package, and permissions before installing.
+- **SSH Host Management**: Groups, color markers, reusable tags, key file / password / SSH Agent authentication, ProxyJump, keepalive intervals, environment variables, TCP reachability indicator dots, cached system properties (including uptime & negotiated SSH algorithms), and connection history.
+- **Tabs & Recursive Split Panes**: Multi-tab management, arbitrary horizontal/vertical split panes, drag-and-drop reordering, quick search (`Ctrl+K`), saved workspace presets, and session recovery.
+- **Local Terminals**: Auto-detects PowerShell 7, Windows PowerShell, CMD, and WSL distros; supports creating/editing custom local profiles (executable, arguments, starting directory, icon, color, environment variables, and Claude Code session toggle).
+- **Dual-Pane SFTP File Manager**:
+  - Switch between dual-pane (Local + Remote) and remote-only view, with configurable initial local/remote directories and dual-mode breadcrumb/editable address bars.
+  - Multi-select drag-and-drop upload/download/move/copy, unified conflict resolution modal (Replace / Skip / Cancel / Decide per file: Replace, Skip, Rename copy), resume & concurrent chunked transfer.
+  - Remote archive compress/extract, visual R/W/X chmod modal, and backup-before-delete (archives remote items locally before removal).
+  - Dynamic bottom drawer for **Bookmarks** (local/remote split for files and folders), **Operation Logs** (synced with global system logs and undoable), **Sync**, and **Transfers**.
+- **Standalone Launch Modes**:
+  - `hypershell --sftp-only [--host <name-or-id>]`: Opens only the host sidebar and SFTP tabs.
+  - `hypershell --mcp-only`: Runs the native HTTP MCP server headlessly.
+- **Native MCP Server**: Built-in HTTP + Bearer token MCP server supporting `127.0.0.1` or WSL/LAN (`0.0.0.0`), dynamic port changes, token reveal/copy/reset, and granular command/file permissions.
+- **Quick Command Center & Broadcast**: Categorized command library, personal shortcuts, and multi-tab input broadcasting.
+
+## Plugin Catalog
+
+### Built-in Plugins (`plugins/builtin/`)
+- **SFTP File Manager** (`sftp`): Native `russh-sftp` pooled connection and dual-pane browser.
+- **SSH Tunnels** (`tunnels`): Local port forwarding profiles and lifecycle control.
+- **Native MCP Server** (`mcp`): Exposes hosts, local shell execution, and SFTP tools to AI agents.
+
+### External Plugins (`plugins/external/` & `.hsplugin`)
+- **Host Monitor** (`host-monitor`): Real-time CPU, memory, disk, and network metrics.
+- **Process & Port Manager** (`process-manager`): Remote processes, listening ports, CWD inspection, and process termination.
+- **Docker Manager** (`docker-manager`): Inspect and control remote Docker containers.
+- Supports scaffolding external plugin templates, packaging `.hsplugin` archives, and installing/uninstalling plugins directly from the UI.

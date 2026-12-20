@@ -1,36 +1,17 @@
 # 版本更新记录
 
-本页概览 HyperShell 的主要版本更新。完整变更清单请查看[仓库中的 CHANGELOG.md](https://github.com/watersupis/HyperShell/blob/main/CHANGELOG.md)；应用安装包和外置插件包请前往 [GitHub Releases](https://github.com/watersupis/HyperShell/releases) 下载。
+## v0.4.0 — 原生 Rust + GPUI 架构重构
 
-## v0.3.2 - 2026-11-18
+HyperShell v0.4.0 将桌面端全面重构为 **Rust + GPUI** 原生工作台，大幅降低内存占用与启动延迟，并将 Rust Workspace 正式提升为仓库主线：
 
-- 完善插件化架构，统一内置与外置插件的生命周期、权限和 UI 插槽。
-- 增加主机监控、进程与端口管理、广播快捷指令等外置插件。
-- 改进多会话工作区、会话录制、文本日志、标签页和连接管理。
-- 发布中英文用户与开发者 Wiki，并增加三平台构建、插件打包和 Wiki 部署工作流。
-- 修复标签页溢出后无法方便切换的问题。
+- **原生渲染与终端引擎**：采用 `gpui` + `alacritty_terminal` + `portable-pty` + `russh` + `russh-sftp`，无需 Electron / Chromium 运行时。
+- **完整双栏 SFTP**：支持持久连接池、断点续传、并发分块传输、统一冲突决策弹窗（含同端复制/移动冲突）、远程压缩/解压、删除前备份、紧凑自适应书签栏与全局可撤销操作日志。
+- **独立运行模式**：新增 `--sftp-only` 独立 SFTP 窗口与 `--mcp-only` 无头 MCP 服务模式。
+- **全面对齐交互弹窗**：重构主机新增/编辑（SSH 密钥、Method、Tags、环境变量、ProxyJump、保活与 tmux 选项）、本地终端新建/编辑、MCP 服务设置及 SFTP 初始目录配置。
+- **插件体系**：内置插件（SFTP / 隧道 / MCP）与外置 `.hsplugin` 插件模板、打包与安装卸载管理。
 
-## v0.3.1 - 2026-08-11
+> **旧版归档**：原 Electron / TypeScript 最终版本（v0.3.3）已完整保留在 Git 分支 `legacy/electron` 与标签 `v0.3.3-electron-archive`。
 
-- 增加标签颜色和每个标签单独设置的终端字号。
-- 修复本地终端调整大小后的残留显示、SSH 首条命令处理及 SFTP 路径安全问题。
+## v0.3.x 及更早版本
 
-## v0.3.0 - 2026-08-07
-
-- 增加本地 shell 会话和配置文件，支持检测本机 shell 与 WSL。
-- 增加动态标签标题、运行中进程名称显示和 WebGL 终端渲染。
-- 增加 Electron 端到端测试，覆盖真实 preload、IPC、数据库和会话流程。
-
-## v0.2.6 - 2026-06-06
-
-- 增加应用外观主题，可选择深色、浅色主题或跟随系统。
-- 调整更新提示和更新操作在侧边栏中的呈现方式。
-
-## v0.2.0 - 2026-05-27
-
-- 增加基于 GitHub Releases 的应用内更新检查与更新流程。
-- 增加设置中的更新状态和手动检查入口。
-
-## v0.1.0 - 2026-04-06
-
-- 首个版本，提供 SSH 与串口终端、标签页和分屏、会话记录、主机管理以及双窗格 SFTP 文件管理。
+完整的历史变更记录请参阅仓库根目录的 `CHANGELOG.md` 或查看 [GitHub Releases](https://github.com/watersupis/HyperShell/releases)。
