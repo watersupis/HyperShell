@@ -26,69 +26,36 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Setup pnpm
-        uses: pnpm/action-setup@v4
-        with:
-          version: 10.8.1
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
 
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: pnpm
+      - name: Rust cache
+        uses: Swatinem/rust-cache@v2
 
-      # Fails before anything is built or published if the tag disagrees with the
-      # versions committed at this ref.
-      - name: Verify tag matches package versions
-        run: node .tools/release/verify-tag-version.mjs --ref-name "${{ github.ref_name }}"
+      - name: Build release binary
+        run: cargo build --release --bin hypershell-gpui
 
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
-
-      - name: Install Playwright Chromium
-        run: pnpm --filter @hypershell/ui exec playwright install chromium
-
-      - name: Lint
-        run: pnpm ci:lint
-
-      - name: Workspace build
-        run: pnpm ci:build
-
-      - name: Workspace unit tests
-        run: pnpm ci:test
-
-      - name: Playwright smoke
-        run: pnpm ci:test:e2e
-
-      - name: Rebuild native modules for Electron
-        run: pnpm --filter @hypershell/desktop rebuild:native
-
-      - name: Package unsigned macOS release
-        run: pnpm release:mac:unsigned
-
-      - name: Generate release manifest
-        run: pnpm release:manifest
+      - name: Package macOS tar.gz
+        run: |
+          TAG="${{ inputs.release_tag || github.ref_name }}"
+          VER="${TAG#v}"
+          mkdir -p dist
+          cp target/release/hypershell-gpui dist/HyperShell
+          tar -czf "dist/hypershell-${VER}-macos.tar.gz" -C dist HyperShell
 
       - name: Upload release artifacts
         uses: actions/upload-artifact@v4
         with:
           name: macos-release-${{ github.ref_name }}
-          path: apps/desktop/release/**
+          path: dist/*.tar.gz
           if-no-files-found: error
           retention-days: 30
 
-      - name: Attach macOS DMG to GitHub release
+      - name: Attach macOS builds to GitHub release
         if: startsWith(github.ref, 'refs/tags/v') || inputs.release_tag != ''
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RELEASE_TAG: ${{ inputs.release_tag || github.ref_name }}
         run: |
-          TAG="$RELEASE_TAG"
-          gh release create "$TAG" --generate-notes --title "$TAG" || true
-          DMG=$(find apps/desktop/release -name '*.dmg' | head -1)
-          if [ -z "$DMG" ]; then
-            echo "No DMG found, skipping upload"
-            exit 0
-          fi
-          echo "Uploading $DMG to release $TAG"
-          gh release upload "$TAG" "$DMG" --clobber
+          gh release create "$RELEASE_TAG" --generate-notes --title "$RELEASE_TAG" || true
+          gh release upload "$RELEASE_TAG" dist/*.tar.gz --clobber

@@ -1,17 +1,7 @@
 {
-  "formatVersion": 1,
   "id": "org.hypershell.docker-manager",
-  "name": "Docker Manager",
-  "version": "0.1.1",
-  "apiVersion": "1.0.0",
-  "description": "Inspect and manage remote Docker containers, images, volumes, networks, and Compose stacks.",
-  "entrypoint": "dist/index.js",
-  "permissions": ["hosts.read", "sessions.read", "docker.manage"],
-  "contributions": ["views"],
-  "ui": {
-    "placement": "workspace.tab",
-    "slots": ["terminal.toolbar", "workspace.tab"],
-    "icon": "M3 13h18c-.5 4.2-3.5 7-8.5 7S4 17.5 3 13zm3-4h3v3H6V9zm4 0h3v3h-3V9zm4 0h3v3h-3V9zm-4-4h3v3h-3V5z",
-    "hostContextMenu": true
-  }
+  "name": "Docker 管理",
+  "version": "0.4.0",
+  "description": "远程 Docker 容器列表查看与启动 / 停止 / 重启管理",
+  "builtin": false
 }

@@ -1,7 +1,0 @@
-{
-  "id": "org.hypershell.docker-manager",
-  "name": "Docker 管理",
-  "version": "0.4.0",
-  "description": "远程 Docker 容器列表查看与启动 / 停止 / 重启管理",
-  "builtin": false
-}

@@ -1,15 +1,8 @@
-node_modules/
-dist/
-out/
-*.tsbuildinfo
+/target/
+**/target/
+.mcp-trash/
 .env
 .env.*
-test-results/
-apps/desktop/release/
-apps/desktop/release-dir-only/
-apps/desktop/Microsoft
-tmp-linux-release/
-linux-artifacts/
 CLAUDE.md
 AGENTS.md
 .claude/
@@ -24,5 +17,4 @@ wiki/.vitepress/cache/
 wiki/.vitepress/temp/
 wiki/.vitepress/dist/
 wiki/.vitepress/.temp/
-.serena
-.pnpm-store
+.serena/

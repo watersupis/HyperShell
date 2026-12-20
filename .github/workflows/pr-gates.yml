@@ -9,161 +9,31 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  build-and-test:
-    runs-on: ubuntu-latest
+  rust-check-and-test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
 
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Setup pnpm
-        uses: pnpm/action-setup@v4
-        with:
-          version: 10.8.1
+      - name: Install Linux dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libxcb-shape0-dev libxcb-xfixes0-dev libxkbcommon-dev libxkbcommon-x11-dev libfontconfig1-dev libvulkan-dev pkg-config
 
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: pnpm
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
 
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
+      - name: Rust cache
+        uses: Swatinem/rust-cache@v2
 
-      - name: Lint
-        run: pnpm ci:lint
+      - name: Cargo check
+        run: cargo check --workspace
 
-      - name: Workspace build
-        run: pnpm ci:build
-
-      - name: Workspace unit tests
-        run: pnpm ci:test
-
-      - name: Install Playwright Chromium
-        run: pnpm --filter @hypershell/ui exec playwright install --with-deps chromium
-
-      - name: Playwright smoke
-        run: pnpm ci:test:e2e
-
-  # The browser suite above runs the renderer in Chromium against the Vite dev
-  # server, so it cannot see the preload bridge, IPC schema enforcement, native
-  # modules, window security, or on-disk database behaviour. This job boots the
-  # real Electron shell against a throwaway data directory and covers those.
-  electron-e2e:
-    # Pinned, not windows-latest: that label moved to Visual Studio 2026 (major
-    # version 18) in June 2026, which the node-gyp bundled with pnpm does not
-    # recognize, so @vscode/windows-process-tree fails to build.
-    runs-on: windows-2022
-
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Setup pnpm
-        uses: pnpm/action-setup@v4
-        with:
-          version: 10.8.1
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: pnpm
-
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
-
-      # Produces dist/main, dist/preload, and the bundled dist/renderer that the
-      # packaged app loads — the Electron suite runs against exactly that.
-      - name: Build desktop bundle
-        run: pnpm --filter @hypershell/desktop run build:bundle
-
-      - name: Rebuild native modules for Electron
-        run: pnpm --filter @hypershell/desktop rebuild:native
-
-      - name: Electron E2E
-        run: pnpm ci:test:e2e:electron
-
-      - name: Upload Electron E2E artifacts
-        if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: electron-e2e-results
-          path: apps/desktop/test-results/**
-          if-no-files-found: ignore
-          retention-days: 7
-
-  windows-build:
-    # Pinned, not windows-latest: that label moved to Visual Studio 2026 (major
-    # version 18) in June 2026, which the node-gyp bundled with pnpm does not
-    # recognize, so @vscode/windows-process-tree fails to build.
-    runs-on: windows-2022
-
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Setup pnpm
-        uses: pnpm/action-setup@v4
-        with:
-          version: 10.8.1
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: pnpm
-
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
-
-      - name: Workspace build
-        run: pnpm ci:build
-
-  linux-build:
-    runs-on: ubuntu-latest
-
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Setup pnpm
-        uses: pnpm/action-setup@v4
-        with:
-          version: 10.8.1
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: pnpm
-
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
-
-      - name: Workspace build
-        run: pnpm ci:build
-
-  macos-build:
-    runs-on: macos-latest
-
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Setup pnpm
-        uses: pnpm/action-setup@v4
-        with:
-          version: 10.8.1
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: pnpm
-
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
-
-      - name: Workspace build
-        run: pnpm ci:build
+      - name: Cargo test
+        run: cargo test --workspace
