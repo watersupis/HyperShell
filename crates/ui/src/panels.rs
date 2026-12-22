@@ -1354,6 +1354,52 @@ impl HyperShellWorkspace {
                         .child(log.message.clone()),
                 );
 
+            if let Some(ref detail_txt) = log.detail {
+                if !detail_txt.trim().is_empty() && !detail_txt.starts_with("sftp_op:") {
+                    let detail_owned = detail_txt.clone();
+                    let title_owned = format!("日志明细 · {} ({})", log.source, log.timestamp);
+                    let msg_owned = log.message.clone();
+                    let accent = theme.accent;
+                    let border = theme.border;
+                    let bg_canvas = theme.bg_canvas;
+                    let bg_active = theme.bg_active;
+                    row = row.child(
+                        div()
+                            .id(("log-detail-btn", log.id as usize))
+                            .px(px(8.0))
+                            .py(px(2.0))
+                            .flex_shrink_0()
+                            .rounded(px(4.0))
+                            .bg(rgb(bg_canvas))
+                            .border_1()
+                            .border_color(rgb(border))
+                            .text_size(px(10.5))
+                            .text_color(rgb(accent))
+                            .cursor_pointer()
+                            .hover(move |s| s.bg(rgb(bg_active)))
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(move |this, _ev, _window, cx| {
+                                    let mut modal_rows = vec![("摘要".to_string(), msg_owned.clone())];
+                                    for line in detail_owned.lines() {
+                                        if let Some((k, v)) = line.split_once(": ") {
+                                            modal_rows.push((k.trim().to_string(), v.trim().to_string()));
+                                        } else if !line.trim().is_empty() {
+                                            modal_rows.push((String::new(), line.to_string()));
+                                        }
+                                    }
+                                    this.modal = crate::workspace::ActiveModal::OpsDetail {
+                                        title: title_owned.clone(),
+                                        rows: modal_rows,
+                                    };
+                                    cx.notify();
+                                }),
+                            )
+                            .child("明细"),
+                    );
+                }
+            }
+
             if let Some((op_id, undone)) = sftp_undo_info {
                 if undone {
                     row = row.child(

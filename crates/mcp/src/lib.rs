@@ -22,10 +22,10 @@ use std::time::Instant;
 use tokio::net::TcpListener;
 use tokio::sync::oneshot;
 
-#[derive(Clone)]
 struct McpAppState {
     storage: Storage,
     settings: McpSettings,
+    last_client: std::sync::Mutex<String>,
 }
 
 pub struct McpServerHandle {
@@ -81,7 +81,11 @@ async fn run_mcp_server_with_shutdown(
     stop_rx: oneshot::Receiver<()>,
 ) -> Result<()> {
     let bind_addr = format!("{}:{}", settings.host, settings.port);
-    let state = Arc::new(McpAppState { storage, settings });
+    let state = Arc::new(McpAppState {
+        storage,
+        settings,
+        last_client: std::sync::Mutex::new("未知客户端".to_string()),
+    });
 
     let app = Router::new()
         .route("/health", get(health_handler))
@@ -132,18 +136,60 @@ async fn mcp_handler(
         .unwrap_or("");
     let params = payload.get("params").cloned().unwrap_or(json!({}));
 
+    let header_client = headers
+        .get("x-client-name")
+        .or_else(|| headers.get("user-agent"))
+        .and_then(|v| v.to_str().ok())
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+
     let result = match method {
-        "initialize" => Ok(json!({
-            "protocolVersion": "2024-11-05",
-            "capabilities": { "tools": {} },
-            "serverInfo": {
-                "name": "hypershell-mcp",
-                "version": env!("CARGO_PKG_VERSION")
+        "initialize" => {
+            if let Some(ci) = params.get("clientInfo") {
+                let cname = ci.get("name").and_then(|v| v.as_str()).unwrap_or("MCP Client");
+                let cver = ci.get("version").and_then(|v| v.as_str()).unwrap_or("");
+                let label = if cver.is_empty() {
+                    cname.to_string()
+                } else {
+                    format!("{cname} {cver}")
+                };
+                if let Ok(mut guard) = state.last_client.lock() {
+                    *guard = label.clone();
+                }
+                let ts = chrono::Local::now().format("%Y-%m-%d %H:%M:%S").to_string();
+                let _ = state.storage.append_log(
+                    "INFO",
+                    "mcp",
+                    &format!("[{label}] initialize 建立 MCP 会话"),
+                    Some(&format!(
+                        "时间: {ts}\n客户端 CLI: {label}\nUser-Agent: {}\n方法: initialize\n参数: {}",
+                        header_client.as_deref().unwrap_or("-"),
+                        serde_json::to_string_pretty(&params).unwrap_or_default()
+                    )),
+                );
             }
-        })),
+            Ok(json!({
+                "protocolVersion": "2024-11-05",
+                "capabilities": { "tools": {} },
+                "serverInfo": {
+                    "name": "hypershell-mcp",
+                    "version": env!("CARGO_PKG_VERSION")
+                }
+            }))
+        }
         "notifications/initialized" => Ok(json!({})),
         "tools/list" => Ok(json!({ "tools": tool_definitions() })),
-        "tools/call" => handle_tool_call(&state, &params).await,
+        "tools/call" => {
+            let client_label = state
+                .last_client
+                .lock()
+                .ok()
+                .map(|g| g.clone())
+                .filter(|s| !s.is_empty() && s != "未知客户端")
+                .or(header_client)
+                .unwrap_or_else(|| "MCP Client".to_string());
+            handle_tool_call(&state, &params, &client_label).await
+        }
         _ => Err((-32601, format!("Method not found: {method}"))),
     };
 
@@ -281,7 +327,12 @@ fn find_host(storage: &Storage, key: &str) -> Result<SshHostEntry, (i32, String)
         .ok_or_else(|| (-32002, format!("Host not found: {key}")))
 }
 
-async fn handle_tool_call(state: &McpAppState, params: &Value) -> Result<Value, (i32, String)> {
+async fn handle_tool_call(
+    state: &McpAppState,
+    params: &Value,
+    client_label: &str,
+) -> Result<Value, (i32, String)> {
+    let call_ts = chrono::Local::now().format("%Y-%m-%d %H:%M:%S").to_string();
     let name = params
         .get("name")
         .and_then(|n| n.as_str())
@@ -440,14 +491,40 @@ async fn handle_tool_call(state: &McpAppState, params: &Value) -> Result<Value, 
     };
 
     let elapsed_ms = started.elapsed().as_millis();
-    let detail = serde_json::to_string(&args).ok();
+    let truncate_str = |s: &str, max_chars: usize| -> String {
+        if s.chars().count() <= max_chars {
+            s.to_string()
+        } else {
+            let cut: String = s.chars().take(max_chars).collect();
+            format!("{cut}...(已截断，共 {} 字符)", s.chars().count())
+        }
+    };
+    let args_pretty = truncate_str(
+        &serde_json::to_string_pretty(&args).unwrap_or_else(|_| "{}".into()),
+        2000,
+    );
+    let brief_ctx = args
+        .get("command")
+        .and_then(|v| v.as_str())
+        .or_else(|| args.get("remotePath").and_then(|v| v.as_str()))
+        .or_else(|| args.get("hostId").and_then(|v| v.as_str()))
+        .map(|s| format!(" · {}", truncate_str(s, 80)))
+        .unwrap_or_default();
+
     match &call_res {
         Ok(val) => {
+            let result_pretty = truncate_str(
+                &serde_json::to_string_pretty(val).unwrap_or_default(),
+                4000,
+            );
+            let detail = format!(
+                "时间: {call_ts}\n耗时: {elapsed_ms} ms\n客户端 CLI: {client_label}\n调用工具: {name}\n状态: 成功\n--- 输入参数 / 上下文 ---\n{args_pretty}\n--- 返回结果 ---\n{result_pretty}"
+            );
             let _ = state.storage.append_log(
                 "INFO",
                 "mcp",
-                &format!("MCP {name} ok ({elapsed_ms}ms)"),
-                detail.as_deref(),
+                &format!("[{client_label}] {name} 成功 ({elapsed_ms}ms){brief_ctx}"),
+                Some(&detail),
             );
             Ok(json!({
                 "content": [{
@@ -457,11 +534,14 @@ async fn handle_tool_call(state: &McpAppState, params: &Value) -> Result<Value, 
             }))
         }
         Err((code, msg)) => {
+            let detail = format!(
+                "时间: {call_ts}\n耗时: {elapsed_ms} ms\n客户端 CLI: {client_label}\n调用工具: {name}\n状态: 失败 (code={code})\n--- 输入参数 / 上下文 ---\n{args_pretty}\n--- 错误结果 ---\n{msg}"
+            );
             let _ = state.storage.append_log(
                 "ERROR",
                 "mcp",
-                &format!("MCP {name} failed ({elapsed_ms}ms): {msg}"),
-                detail.as_deref(),
+                &format!("[{client_label}] {name} 失败 ({elapsed_ms}ms){brief_ctx}: {msg}"),
+                Some(&detail),
             );
             Err((*code, msg.clone()))
         }

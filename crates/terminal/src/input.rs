@@ -1,7 +1,31 @@
 use alacritty_terminal::term::TermMode;
 use gpui::Keystroke;
 
+fn normalize_ascii_letter_case(text: &str, capslock_on: bool, shift: bool) -> String {
+    if text.len() == 1 {
+        let b = text.as_bytes()[0];
+        if b.is_ascii_alphabetic() {
+            let want_upper = capslock_on ^ shift;
+            let ch = if want_upper {
+                b.to_ascii_uppercase() as char
+            } else {
+                b.to_ascii_lowercase() as char
+            };
+            return ch.to_string();
+        }
+    }
+    text.to_string()
+}
+
 pub fn keystroke_to_bytes(keystroke: &Keystroke, mode: TermMode) -> Option<Vec<u8>> {
+    keystroke_to_bytes_with_capslock(keystroke, mode, false)
+}
+
+pub fn keystroke_to_bytes_with_capslock(
+    keystroke: &Keystroke,
+    mode: TermMode,
+    capslock_on: bool,
+) -> Option<Vec<u8>> {
     let app_cursor = mode.contains(TermMode::APP_CURSOR);
     let mods = &keystroke.modifiers;
 
@@ -60,19 +84,16 @@ pub fn keystroke_to_bytes(keystroke: &Keystroke, mode: TermMode) -> Option<Vec<u
         "f12" => b"\x1b[24~".to_vec(),
         _ => {
             if let Some(ref ch) = keystroke.key_char {
+                let text = normalize_ascii_letter_case(ch, capslock_on, mods.shift);
                 if mods.alt && !mods.control {
                     let mut out = vec![0x1b];
-                    out.extend_from_slice(ch.as_bytes());
+                    out.extend_from_slice(text.as_bytes());
                     out
                 } else {
-                    ch.as_bytes().to_vec()
+                    text.into_bytes()
                 }
             } else if keystroke.key.len() == 1 && !mods.control && !mods.platform {
-                let text = if mods.shift {
-                    keystroke.key.to_uppercase()
-                } else {
-                    keystroke.key.clone()
-                };
+                let text = normalize_ascii_letter_case(&keystroke.key, capslock_on, mods.shift);
                 if mods.alt {
                     let mut out = vec![0x1b];
                     out.extend_from_slice(text.as_bytes());

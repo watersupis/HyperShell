@@ -695,12 +695,41 @@ impl HyperShellWorkspace {
         let local_file_count = local_entries.len().saturating_sub(local_dir_count);
         let local_total_bytes: u64 = local_entries.iter().filter(|e| !e.is_dir).map(|e| e.size).sum();
 
-        let cur_drive = sftp_state
-            .local_dir
-            .to_string_lossy()
-            .chars()
-            .take(3)
-            .collect::<String>();
+        let format_drive_label = |d: &str| -> String {
+            let lower = d.to_ascii_lowercase();
+            if let Some(rest) = lower
+                .strip_prefix("\\\\wsl.localhost\\")
+                .or_else(|| lower.strip_prefix("\\\\wsl$\\"))
+            {
+                let prefix_len = d.len() - rest.len();
+                let distro = d[prefix_len..].split('\\').next().unwrap_or("WSL");
+                format!("WSL: {distro}")
+            } else {
+                d.to_string()
+            }
+        };
+        let local_dir_str = sftp_state.local_dir.to_string_lossy().to_string();
+        let cur_drive = {
+            let lower = local_dir_str.to_ascii_lowercase();
+            if let Some(rest) = lower
+                .strip_prefix("\\\\wsl.localhost\\")
+                .or_else(|| lower.strip_prefix("\\\\wsl$\\"))
+            {
+                let prefix_len = local_dir_str.len() - rest.len();
+                let distro = local_dir_str[prefix_len..]
+                    .split('\\')
+                    .next()
+                    .unwrap_or("");
+                format!("{}{}\\", &local_dir_str[..prefix_len], distro)
+            } else {
+                local_dir_str.chars().take(3).collect::<String>()
+            }
+        };
+        let cur_drive_label = if cur_drive.is_empty() {
+            "C:\\".to_string()
+        } else {
+            format_drive_label(&cur_drive)
+        };
         let drives_list = sftp_state.drives.clone();
 
         let local_nav_bar = div()
@@ -909,15 +938,16 @@ impl HyperShellWorkspace {
                                 cx.notify();
                             }),
                         )
-                        .child(cur_d.clone())
+                        .child(cur_drive_label.clone())
                         .child(icon(ICON_CHEVRON_DOWN, 11.0, theme_c.text_muted)),
                 );
                 if is_open {
+                    let has_wsl = drives_c.iter().any(|d| d.starts_with("\\\\wsl"));
                     let mut menu = div()
                         .absolute()
                         .top(px(28.0))
                         .left_0()
-                        .w(px(76.0))
+                        .w(px(if has_wsl { 168.0 } else { 76.0 }))
                         .rounded(px(4.0))
                         .overflow_hidden()
                         .bg(rgb(theme_c.bg_surface))
@@ -930,6 +960,7 @@ impl HyperShellWorkspace {
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
                     for (di, d) in drives_c.into_iter().enumerate() {
                         let sel = d.eq_ignore_ascii_case(&cur_d);
+                        let d_label = format_drive_label(&d);
                         let d_pick = d.clone();
                         menu = menu.child(
                             div()
@@ -939,6 +970,7 @@ impl HyperShellWorkspace {
                                 .py(px(5.0))
                                 .bg(rgb(if sel { theme_c.accent } else { theme_c.bg_surface }))
                                 .text_xs()
+                                .whitespace_nowrap()
                                 .text_color(rgb(if sel { 0xffffff } else { theme_c.text_primary }))
                                 .cursor_pointer()
                                 .hover(move |s| if sel { s } else { s.bg(rgb(theme_c.bg_hover)) })
@@ -955,7 +987,7 @@ impl HyperShellWorkspace {
                                         cx.notify();
                                     }),
                                 )
-                                .child(d),
+                                .child(d_label),
                         );
                     }
                     wrap = wrap.child(gpui::deferred(menu).with_priority(10));
@@ -1280,64 +1312,83 @@ impl HyperShellWorkspace {
                             s.active_pane_is_remote = false;
                         }
                         if ev.click_count >= 2 {
+                            if let Some(s) = this.sftp_state_mut(tab_id) {
+                                s.inline_rename_local = None;
+                                s.last_local_click = None;
+                            }
                             if is_dir {
                                 if let Some(s) = this.sftp_state_mut(tab_id) {
                                     sftp_nav_local(s, path.clone(), cx);
                                 }
                                 cx.notify();
                             } else {
-                                let target_dir = this
-                                    .sftp_state(tab_id)
-                                    .map(|s| s.remote_dir.clone())
-                                    .unwrap_or_else(|| "/".into());
-                                let fname = path
-                                    .file_name()
-                                    .map(|n| n.to_string_lossy().into_owned())
-                                    .unwrap_or_default();
-                                this.sftp_queue_transfers(
-                                    tab_id,
-                                    SftpTransferDirection::Upload,
-                                    target_dir.clone(),
-                                    vec![PendingTransferItem {
-                                        name: fname.clone(),
-                                        src_path: path.display().to_string(),
-                                        dst_path: join_remote(&target_dir, &fname),
-                                        total_bytes: fsize,
-                                    }],
-                                    cx,
-                                );
+                                this.sftp_open_local_file_editor(tab_id, path.clone(), cx);
                             }
-                        } else if let Some(s) = this.sftp_state_mut(tab_id) {
-                            s.bookmark_outlined_local = None;
-                            if ev.modifiers.control || ev.modifiers.platform {
-                                if !s.selected_local_set.remove(&path_sel) {
-                                    s.selected_local_set.insert(path_sel.clone());
-                                }
-                                s.selected_local = Some(path_sel.clone());
-                            } else if ev.modifiers.shift {
-                                if let Some(anchor) = s.selected_local.clone() {
-                                    if let (Some(a), Some(b)) = (
-                                        order_c.iter().position(|p| p == &anchor),
-                                        order_c.iter().position(|p| p == &path_sel),
-                                    ) {
-                                        let (lo, hi) = if a <= b { (a, b) } else { (b, a) };
-                                        for p in &order_c[lo..=hi] {
-                                            s.selected_local_set.insert(p.clone());
-                                        }
+                        } else {
+                            let mut trigger_inline_rename: Option<(String, String)> = None;
+                            if let Some(s) = this.sftp_state_mut(tab_id) {
+                                s.bookmark_outlined_local = None;
+                                s.inline_rename_remote = None;
+                                if let Some((ref ren_p, _)) = s.inline_rename_local {
+                                    if ren_p != &path_sel {
+                                        s.inline_rename_local = None;
                                     }
                                 }
-                                s.selected_local = Some(path_sel.clone());
-                            } else if s.selected_local_set.contains(&path_sel)
-                                && s.selected_local_set.len() > 1
-                            {
-                                // Keep multi-selection intact so the user can drag all selected items
-                                s.selected_local = Some(path_sel.clone());
-                            } else {
-                                s.selected_local_set.clear();
-                                s.selected_local_set.insert(path_sel.clone());
-                                s.selected_local = Some(path_sel.clone());
+                                if ev.modifiers.control || ev.modifiers.platform {
+                                    if !s.selected_local_set.remove(&path_sel) {
+                                        s.selected_local_set.insert(path_sel.clone());
+                                    }
+                                    s.selected_local = Some(path_sel.clone());
+                                    s.last_local_click = None;
+                                } else if ev.modifiers.shift {
+                                    if let Some(anchor) = s.selected_local.clone() {
+                                        if let (Some(a), Some(b)) = (
+                                            order_c.iter().position(|p| p == &anchor),
+                                            order_c.iter().position(|p| p == &path_sel),
+                                        ) {
+                                            let (lo, hi) = if a <= b { (a, b) } else { (b, a) };
+                                            for p in &order_c[lo..=hi] {
+                                                s.selected_local_set.insert(p.clone());
+                                            }
+                                        }
+                                    }
+                                    s.selected_local = Some(path_sel.clone());
+                                    s.last_local_click = None;
+                                } else if s.selected_local_set.contains(&path_sel)
+                                    && s.selected_local_set.len() > 1
+                                {
+                                    s.selected_local = Some(path_sel.clone());
+                                    s.last_local_click = None;
+                                } else {
+                                    let was_sole_selected = s.selected_local_set.len() == 1
+                                        && s.selected_local_set.contains(&path_sel);
+                                    let slow_second_click = was_sole_selected
+                                        && s.last_local_click.as_ref().is_some_and(|(lp, t)| {
+                                            lp == &path_sel
+                                                && t.elapsed() >= std::time::Duration::from_millis(450)
+                                        });
+                                    s.selected_local_set.clear();
+                                    s.selected_local_set.insert(path_sel.clone());
+                                    s.selected_local = Some(path_sel.clone());
+                                    if slow_second_click {
+                                        let cur_name = path_sel
+                                            .file_name()
+                                            .map(|n| n.to_string_lossy().to_string())
+                                            .unwrap_or_default();
+                                        s.last_local_click = None;
+                                        trigger_inline_rename =
+                                            Some((path_sel.display().to_string(), cur_name));
+                                    } else {
+                                        s.last_local_click =
+                                            Some((path_sel.clone(), std::time::Instant::now()));
+                                    }
+                                }
                             }
-                            cx.notify();
+                            if let Some((old_p, cur_n)) = trigger_inline_rename {
+                                this.open_sftp_rename_modal(tab_id, false, old_p, cur_n, _w, cx);
+                            } else {
+                                cx.notify();
+                            }
                         }
                     }),
                 )
@@ -1583,19 +1634,51 @@ impl HyperShellWorkspace {
                             },
                         ))
                         .child(
-                            div()
-                                .min_w_0()
-                                .flex_1()
-                                .whitespace_nowrap()
-                                .overflow_hidden()
-                                .text_ellipsis()
-                                .text_xs()
-                                .text_color(rgb(if is_cut_local {
-                                    theme_c.text_muted
-                                } else {
-                                    theme_c.text_primary
-                                }))
-                                .child(entry.name.clone()),
+                            if let Some((_, ren_inp)) = sftp_state
+                                .inline_rename_local
+                                .as_ref()
+                                .filter(|(rp, _)| rp == &entry.path)
+                            {
+                                div()
+                                    .min_w_0()
+                                    .flex_1()
+                                    .h(px(22.0))
+                                    .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                                        cx.stop_propagation();
+                                    })
+                                    .on_key_down(cx.listener(
+                                        move |this, ev: &KeyDownEvent, _w, cx| match ev
+                                            .keystroke
+                                            .key
+                                            .as_str()
+                                        {
+                                            "enter" => {
+                                                cx.stop_propagation();
+                                                this.commit_sftp_inline_rename(tab_id, false, cx);
+                                            }
+                                            "escape" => {
+                                                cx.stop_propagation();
+                                                this.cancel_sftp_inline_rename(tab_id, cx);
+                                            }
+                                            _ => {}
+                                        },
+                                    ))
+                                    .child(ren_inp.clone())
+                            } else {
+                                div()
+                                    .min_w_0()
+                                    .flex_1()
+                                    .whitespace_nowrap()
+                                    .overflow_hidden()
+                                    .text_ellipsis()
+                                    .text_xs()
+                                    .text_color(rgb(if is_cut_local {
+                                        theme_c.text_muted
+                                    } else {
+                                        theme_c.text_primary
+                                    }))
+                                    .child(entry.name.clone())
+                            },
                         ),
                 )
                 .child(
@@ -2348,6 +2431,10 @@ impl HyperShellWorkspace {
                             s.active_pane_is_remote = true;
                         }
                         if ev.click_count >= 2 {
+                            if let Some(s) = this.sftp_state_mut(tab_id) {
+                                s.inline_rename_remote = None;
+                                s.last_remote_click = None;
+                            }
                             if is_dir {
                                 if let Some(s) = this.sftp_state_mut(tab_id) {
                                     sftp_nav_remote(s, rpath.clone(), cx);
@@ -2356,36 +2443,71 @@ impl HyperShellWorkspace {
                             } else {
                                 this.sftp_preview_remote_file(tab_id, rpath.clone(), cx);
                             }
-                        } else if let Some(s) = this.sftp_state_mut(tab_id) {
-                            s.bookmark_outlined_remote = None;
-                            if ev.modifiers.control || ev.modifiers.platform {
-                                if !s.selected_remote_set.remove(&rpath_sel) {
-                                    s.selected_remote_set.insert(rpath_sel.clone());
-                                }
-                                s.selected_remote = Some(rpath_sel.clone());
-                            } else if ev.modifiers.shift {
-                                if let Some(anchor) = s.selected_remote.clone() {
-                                    if let (Some(a), Some(b)) = (
-                                        order_c.iter().position(|p| p == &anchor),
-                                        order_c.iter().position(|p| p == &rpath_sel),
-                                    ) {
-                                        let (lo, hi) = if a <= b { (a, b) } else { (b, a) };
-                                        for p in &order_c[lo..=hi] {
-                                            s.selected_remote_set.insert(p.clone());
-                                        }
+                        } else {
+                            let mut trigger_inline_rename: Option<(String, String)> = None;
+                            if let Some(s) = this.sftp_state_mut(tab_id) {
+                                s.bookmark_outlined_remote = None;
+                                s.inline_rename_local = None;
+                                if let Some((ref ren_p, _)) = s.inline_rename_remote {
+                                    if ren_p != &rpath_sel {
+                                        s.inline_rename_remote = None;
                                     }
                                 }
-                                s.selected_remote = Some(rpath_sel.clone());
-                            } else if s.selected_remote_set.contains(&rpath_sel)
-                                && s.selected_remote_set.len() > 1
-                            {
-                                s.selected_remote = Some(rpath_sel.clone());
-                            } else {
-                                s.selected_remote_set.clear();
-                                s.selected_remote_set.insert(rpath_sel.clone());
-                                s.selected_remote = Some(rpath_sel.clone());
+                                if ev.modifiers.control || ev.modifiers.platform {
+                                    if !s.selected_remote_set.remove(&rpath_sel) {
+                                        s.selected_remote_set.insert(rpath_sel.clone());
+                                    }
+                                    s.selected_remote = Some(rpath_sel.clone());
+                                    s.last_remote_click = None;
+                                } else if ev.modifiers.shift {
+                                    if let Some(anchor) = s.selected_remote.clone() {
+                                        if let (Some(a), Some(b)) = (
+                                            order_c.iter().position(|p| p == &anchor),
+                                            order_c.iter().position(|p| p == &rpath_sel),
+                                        ) {
+                                            let (lo, hi) = if a <= b { (a, b) } else { (b, a) };
+                                            for p in &order_c[lo..=hi] {
+                                                s.selected_remote_set.insert(p.clone());
+                                            }
+                                        }
+                                    }
+                                    s.selected_remote = Some(rpath_sel.clone());
+                                    s.last_remote_click = None;
+                                } else if s.selected_remote_set.contains(&rpath_sel)
+                                    && s.selected_remote_set.len() > 1
+                                {
+                                    s.selected_remote = Some(rpath_sel.clone());
+                                    s.last_remote_click = None;
+                                } else {
+                                    let was_sole_selected = s.selected_remote_set.len() == 1
+                                        && s.selected_remote_set.contains(&rpath_sel);
+                                    let slow_second_click = was_sole_selected
+                                        && s.last_remote_click.as_ref().is_some_and(|(rp, t)| {
+                                            rp == &rpath_sel
+                                                && t.elapsed() >= std::time::Duration::from_millis(450)
+                                        });
+                                    s.selected_remote_set.clear();
+                                    s.selected_remote_set.insert(rpath_sel.clone());
+                                    s.selected_remote = Some(rpath_sel.clone());
+                                    if slow_second_click {
+                                        let cur_name = rpath_sel
+                                            .rsplit('/')
+                                            .next()
+                                            .unwrap_or(&rpath_sel)
+                                            .to_string();
+                                        s.last_remote_click = None;
+                                        trigger_inline_rename = Some((rpath_sel.clone(), cur_name));
+                                    } else {
+                                        s.last_remote_click =
+                                            Some((rpath_sel.clone(), std::time::Instant::now()));
+                                    }
+                                }
                             }
-                            cx.notify();
+                            if let Some((old_p, cur_n)) = trigger_inline_rename {
+                                this.open_sftp_rename_modal(tab_id, true, old_p, cur_n, _w, cx);
+                            } else {
+                                cx.notify();
+                            }
                         }
                     }),
                 )
@@ -2660,20 +2782,56 @@ impl HyperShellWorkspace {
                         },
                     ))
                     .child(
-                        div()
-                            .min_w_0()
-                            .flex_1()
-                            .whitespace_nowrap()
-                            .overflow_hidden()
-                            .text_ellipsis()
-                            .text_xs()
-                            .font_weight(if is_dir { FontWeight::MEDIUM } else { FontWeight::NORMAL })
-                            .text_color(rgb(if is_cut_remote {
-                                theme_c.text_muted
-                            } else {
-                                theme_c.text_primary
-                            }))
-                            .child(entry.name.clone()),
+                        if let Some((_, ren_inp)) = sftp_state
+                            .inline_rename_remote
+                            .as_ref()
+                            .filter(|(rp, _)| rp == &entry.path)
+                        {
+                            div()
+                                .min_w_0()
+                                .flex_1()
+                                .h(px(22.0))
+                                .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                                    cx.stop_propagation();
+                                })
+                                .on_key_down(cx.listener(
+                                    move |this, ev: &KeyDownEvent, _w, cx| match ev
+                                        .keystroke
+                                        .key
+                                        .as_str()
+                                    {
+                                        "enter" => {
+                                            cx.stop_propagation();
+                                            this.commit_sftp_inline_rename(tab_id, true, cx);
+                                        }
+                                        "escape" => {
+                                            cx.stop_propagation();
+                                            this.cancel_sftp_inline_rename(tab_id, cx);
+                                        }
+                                        _ => {}
+                                    },
+                                ))
+                                .child(ren_inp.clone())
+                        } else {
+                            div()
+                                .min_w_0()
+                                .flex_1()
+                                .whitespace_nowrap()
+                                .overflow_hidden()
+                                .text_ellipsis()
+                                .text_xs()
+                                .font_weight(if is_dir {
+                                    FontWeight::MEDIUM
+                                } else {
+                                    FontWeight::NORMAL
+                                })
+                                .text_color(rgb(if is_cut_remote {
+                                    theme_c.text_muted
+                                } else {
+                                    theme_c.text_primary
+                                }))
+                                .child(entry.name.clone())
+                        },
                     ),
             );
 
@@ -4028,11 +4186,12 @@ impl HyperShellWorkspace {
         // Optional remote text preview/edit drawer
         if let Some((ref fname, ref content)) = sftp_state.preview_file {
             let is_editing = sftp_state.preview_editing;
+            let is_local_preview = sftp_state.preview_is_local;
             let content_for_edit = content.clone();
             let edit_input = sftp_state.preview_edit_input.clone();
             root = root.child(
                 div()
-                    .h(px(190.0))
+                    .h(px(210.0))
                     .flex_shrink_0()
                     .w_full()
                     .bg(rgb(theme_c.bg_surface))
@@ -4057,7 +4216,13 @@ impl HyperShellWorkspace {
                                     .text_color(rgb(theme_c.accent))
                                     .child(format!(
                                         "{}: {fname}",
-                                        if is_editing { "在线编辑" } else { "文件预览" }
+                                        if is_local_preview {
+                                            "本地文件编辑"
+                                        } else if is_editing {
+                                            "远程文件编辑"
+                                        } else {
+                                            "文件预览"
+                                        }
                                     )),
                             )
                             .child(
@@ -4081,7 +4246,11 @@ impl HyperShellWorkspace {
                                                     this.sftp_save_preview_file(tab_id, cx);
                                                 }),
                                             )
-                                            .child("保存到远程")
+                                            .child(if is_local_preview {
+                                                "保存到本地"
+                                            } else {
+                                                "保存到远程"
+                                            })
                                     } else {
                                         div()
                                             .id(("sftp-preview-edit", tab_id))

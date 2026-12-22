@@ -1,4 +1,4 @@
-use crate::input::keystroke_to_bytes;
+use crate::input::keystroke_to_bytes_with_capslock;
 use alacritty_terminal::event::{Event, EventListener};
 use alacritty_terminal::grid::{Dimensions, Scroll};
 use alacritty_terminal::index::{Column, Line, Point, Side};
@@ -7,11 +7,11 @@ use alacritty_terminal::term::cell::Flags;
 use alacritty_terminal::term::{Config as AlacrittyConfig, Term, TermMode};
 use alacritty_terminal::vte::ansi::{Color as AnsiColor, NamedColor, Processor, StdSyncHandler};
 use gpui::{
-    App, AsyncApp, Bounds, Context, Edges, FocusHandle, Font, FontFallbacks, FontFeatures,
-    FontStyle, FontWeight, Hsla, InteractiveElement, IntoElement, KeyDownEvent, MouseButton,
-    MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, Pixels, Render, ScrollWheelEvent,
-    SharedString, Styled, Task, TextRun, WeakEntity, Window, canvas, div, fill, point, px, rgb,
-    size,
+    App, AsyncApp, Bounds, Context, Edges, ElementInputHandler, EntityInputHandler, FocusHandle,
+    Font, FontFallbacks, FontFeatures, FontStyle, FontWeight, Hsla, InteractiveElement,
+    IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
+    ParentElement, Pixels, Render, ScrollWheelEvent, SharedString, Styled, Task, TextRun,
+    UTF16Selection, WeakEntity, Window, canvas, div, fill, point, px, rgb, size,
 };
 use hypershell_core::theme::{RgbColor, TerminalPalette};
 use parking_lot::Mutex;
@@ -120,6 +120,7 @@ pub struct NativeTerminalView {
     options: TerminalOptions,
     geometry: Arc<Mutex<PaintGeometry>>,
     selecting: bool,
+    ime_marked: Option<String>,
     resize_callback: Option<Arc<dyn Fn(usize, usize) + Send + Sync>>,
     title_callback: Option<Box<dyn Fn(String, &mut Window, &mut Context<Self>)>>,
     title_rx: flume::Receiver<String>,
@@ -350,6 +351,7 @@ impl NativeTerminalView {
             options,
             geometry,
             selecting: false,
+            ime_marked: None,
             resize_callback: None,
             title_callback: None,
             title_rx,
@@ -483,7 +485,7 @@ impl NativeTerminalView {
         (Point::new(line, Column(col)), side)
     }
 
-    fn on_key_down(&mut self, event: &KeyDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
+    fn on_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let mods = &event.keystroke.modifiers;
         let key = event.keystroke.key.as_str();
 
@@ -540,19 +542,59 @@ impl NativeTerminalView {
             return;
         }
 
-        let mode = {
-            let mut term = self.term.lock();
-            if term.grid().display_offset() > 0 {
-                term.scroll_display(Scroll::Bottom);
-            }
-            term.selection = None;
-            *term.mode()
-        };
+        let is_special_or_mod = mods.control
+            || mods.alt
+            || mods.platform
+            || matches!(
+                key,
+                "enter"
+                    | "backspace"
+                    | "tab"
+                    | "escape"
+                    | "up"
+                    | "down"
+                    | "left"
+                    | "right"
+                    | "home"
+                    | "end"
+                    | "insert"
+                    | "delete"
+                    | "pageup"
+                    | "pagedown"
+                    | "f1"
+                    | "f2"
+                    | "f3"
+                    | "f4"
+                    | "f5"
+                    | "f6"
+                    | "f7"
+                    | "f8"
+                    | "f9"
+                    | "f10"
+                    | "f11"
+                    | "f12"
+            );
 
-        if let Some(bytes) = keystroke_to_bytes(&event.keystroke, mode) {
-            self.write_bytes(&bytes);
-            cx.notify();
+        if is_special_or_mod {
+            let mode = {
+                let mut term = self.term.lock();
+                if term.grid().display_offset() > 0 {
+                    term.scroll_display(Scroll::Bottom);
+                }
+                term.selection = None;
+                *term.mode()
+            };
+            let capslock_on = window.capslock().on;
+            if let Some(bytes) =
+                keystroke_to_bytes_with_capslock(&event.keystroke, mode, capslock_on)
+            {
+                self.write_bytes(&bytes);
+                cx.stop_propagation();
+                cx.notify();
+            }
         }
+        // Normal printable keys and IME input are intentionally left unhandled here so GPUI's
+        // Windows WM_CHAR / WM_IME_COMPOSITION pipeline delivers them via EntityInputHandler.
     }
 
     fn on_left_mouse_down(
@@ -653,6 +695,122 @@ impl NativeTerminalView {
     }
 }
 
+impl EntityInputHandler for NativeTerminalView {
+    fn text_for_range(
+        &mut self,
+        range_utf16: std::ops::Range<usize>,
+        adjusted_range: &mut Option<std::ops::Range<usize>>,
+        _window: &mut Window,
+        _cx: &mut Context<Self>,
+    ) -> Option<String> {
+        let marked = self.ime_marked.as_deref().unwrap_or("");
+        let u16_len = marked.encode_utf16().count();
+        let s = range_utf16.start.min(u16_len);
+        let e = range_utf16.end.min(u16_len);
+        adjusted_range.replace(s..e);
+        Some(marked.to_string())
+    }
+
+    fn selected_text_range(
+        &mut self,
+        _ignore_disabled_input: bool,
+        _window: &mut Window,
+        _cx: &mut Context<Self>,
+    ) -> Option<UTF16Selection> {
+        let u16_len = self
+            .ime_marked
+            .as_deref()
+            .map(|s| s.encode_utf16().count())
+            .unwrap_or(0);
+        Some(UTF16Selection {
+            range: u16_len..u16_len,
+            reversed: false,
+        })
+    }
+
+    fn marked_text_range(
+        &self,
+        _window: &mut Window,
+        _cx: &mut Context<Self>,
+    ) -> Option<std::ops::Range<usize>> {
+        self.ime_marked
+            .as_deref()
+            .filter(|s| !s.is_empty())
+            .map(|s| 0..s.encode_utf16().count())
+    }
+
+    fn unmark_text(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+        self.ime_marked = None;
+        cx.notify();
+    }
+
+    fn replace_text_in_range(
+        &mut self,
+        _range_utf16: Option<std::ops::Range<usize>>,
+        text: &str,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.ime_marked = None;
+        if !text.is_empty() {
+            {
+                let mut term = self.term.lock();
+                if term.grid().display_offset() > 0 {
+                    term.scroll_display(Scroll::Bottom);
+                }
+                term.selection = None;
+            }
+            self.write_bytes(text.as_bytes());
+            cx.notify();
+        }
+    }
+
+    fn replace_and_mark_text_in_range(
+        &mut self,
+        _range_utf16: Option<std::ops::Range<usize>>,
+        new_text: &str,
+        _new_selected_range: Option<std::ops::Range<usize>>,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.ime_marked = if new_text.is_empty() {
+            None
+        } else {
+            Some(new_text.to_string())
+        };
+        cx.notify();
+    }
+
+    fn bounds_for_range(
+        &mut self,
+        _range_utf16: std::ops::Range<usize>,
+        element_bounds: Bounds<Pixels>,
+        _window: &mut Window,
+        _cx: &mut Context<Self>,
+    ) -> Option<Bounds<Pixels>> {
+        let geom = self.geometry.lock();
+        let cw: f32 = geom.cell_width.into();
+        let ch: f32 = geom.cell_height.into();
+        let cursor = self.term.lock().renderable_content().cursor;
+        let cx_pos = element_bounds.left()
+            + self.options.padding.left
+            + px(cursor.point.column.0 as f32 * cw);
+        let cy_pos = element_bounds.top()
+            + self.options.padding.top
+            + px(cursor.point.line.0.max(0) as f32 * ch);
+        Some(Bounds::new(point(cx_pos, cy_pos), size(geom.cell_width, geom.cell_height)))
+    }
+
+    fn character_index_for_point(
+        &mut self,
+        _pt: gpui::Point<Pixels>,
+        _window: &mut Window,
+        _cx: &mut Context<Self>,
+    ) -> Option<usize> {
+        Some(0)
+    }
+}
+
 impl Render for NativeTerminalView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         while let Ok(title) = self.title_rx.try_recv() {
@@ -666,6 +824,9 @@ impl Render for NativeTerminalView {
         let resize_cb = self.resize_callback.clone();
         let options = self.options.clone();
         let bg_u32 = options.palette.background.to_u32();
+        let focus_handle_ime = self.focus_handle.clone();
+        let entity_ime = cx.entity().clone();
+        let ime_marked_text = self.ime_marked.clone();
 
         div()
             .size_full()
@@ -681,6 +842,11 @@ impl Render for NativeTerminalView {
                 canvas(
                     move |bounds, _window, _cx| bounds,
                     move |bounds, _, window: &mut Window, cx: &mut App| {
+                        window.handle_input(
+                            &focus_handle_ime,
+                            ElementInputHandler::new(bounds, entity_ime.clone()),
+                            cx,
+                        );
                         let resolved_font =
                             detect_best_font(options.font_family.as_deref(), window);
                         let fallbacks = font_fallbacks();
@@ -870,6 +1036,34 @@ impl Render for NativeTerminalView {
                                     size(px(2.5), cell_h),
                                 );
                                 window.paint_quad(fill(cursor_rect, rgb_to_hsla(palette.cursor)));
+                                if let Some(ref preedit) = ime_marked_text {
+                                    if !preedit.is_empty() {
+                                        let run = TextRun {
+                                            len: preedit.len(),
+                                            font: base_font.clone(),
+                                            color: rgb_to_hsla(palette.foreground),
+                                            background_color: Some(rgb_to_hsla(palette.selection_bg)),
+                                            underline: Some(gpui::UnderlineStyle {
+                                                thickness: px(1.5),
+                                                color: Some(rgb_to_hsla(palette.cursor)),
+                                                wavy: false,
+                                            }),
+                                            strikethrough: None,
+                                        };
+                                        let shaped_ime = window.text_system().shape_line(
+                                            SharedString::from(preedit.clone()),
+                                            font_size,
+                                            &[run],
+                                            None,
+                                        );
+                                        let _ = shaped_ime.paint(
+                                            point(cx_pos, cy_pos),
+                                            cell_h,
+                                            window,
+                                            cx,
+                                        );
+                                    }
+                                }
                             }
                         }
                     },

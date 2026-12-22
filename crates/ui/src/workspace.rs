@@ -127,8 +127,13 @@ pub(crate) struct SftpState {
     pub new_file_input: Entity<TextInput>,
     pub local_mkdir_input: Entity<TextInput>,
     pub preview_file: Option<(String, String)>,
+    pub preview_is_local: bool,
     pub preview_editing: bool,
     pub preview_edit_input: Entity<TextInput>,
+    pub inline_rename_local: Option<(PathBuf, Entity<TextInput>)>,
+    pub inline_rename_remote: Option<(String, Entity<TextInput>)>,
+    pub last_local_click: Option<(PathBuf, std::time::Instant)>,
+    pub last_remote_click: Option<(String, std::time::Instant)>,
     pub clipboard: Option<SftpClipboardItem>,
     pub focus_handle: gpui::FocusHandle,
     pub local_scroll: gpui::ScrollHandle,
@@ -444,6 +449,8 @@ pub(crate) fn parse_hex_color(hex: &str, fallback: u32) -> u32 {
 pub(crate) fn detect_local_drives() -> Vec<String> {
     #[cfg(windows)]
     {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         let mut drives = Vec::new();
         for letter in b'A'..=b'Z' {
             let root = format!("{}:\\", letter as char);
@@ -453,6 +460,46 @@ pub(crate) fn detect_local_drives() -> Vec<String> {
         }
         if drives.is_empty() {
             drives.push("C:\\".into());
+        }
+        // Detect WSL distributions and add \\wsl.localhost\<distro>\ roots
+        if let Ok(out) = std::process::Command::new("wsl.exe")
+            .args(["-l", "-q"])
+            .creation_flags(CREATE_NO_WINDOW)
+            .output()
+        {
+            if out.status.success() {
+                let raw = &out.stdout;
+                let text = if raw.len() >= 2
+                    && raw.iter().skip(1).step_by(2).take(8).any(|&b| b == 0)
+                {
+                    let u16s: Vec<u16> = raw
+                        .chunks_exact(2)
+                        .map(|c| u16::from_le_bytes([c[0], c[1]]))
+                        .collect();
+                    String::from_utf16_lossy(&u16s)
+                } else {
+                    String::from_utf8_lossy(raw).into_owned()
+                };
+                for line in text.lines() {
+                    let distro = line
+                        .trim_matches(|c: char| c.is_whitespace() || c == '\0' || c == '\u{feff}');
+                    if distro.is_empty()
+                        || distro.starts_with("docker-desktop")
+                        || distro.contains("Windows Subsystem")
+                    {
+                        continue;
+                    }
+                    let unc = format!("\\\\wsl.localhost\\{distro}\\");
+                    if PathBuf::from(&unc).exists() {
+                        drives.push(unc);
+                    } else {
+                        let legacy = format!("\\\\wsl$\\{distro}\\");
+                        if PathBuf::from(&legacy).exists() {
+                            drives.push(legacy);
+                        }
+                    }
+                }
+            }
         }
         drives
     }
@@ -1453,8 +1500,13 @@ impl HyperShellWorkspace {
             new_file_input,
             local_mkdir_input,
             preview_file: None,
+            preview_is_local: false,
             preview_editing: false,
             preview_edit_input,
+            inline_rename_local: None,
+            inline_rename_remote: None,
+            last_local_click: None,
+            last_remote_click: None,
             clipboard: None,
             focus_handle,
             local_scroll: gpui::ScrollHandle::new(),
@@ -1626,20 +1678,77 @@ impl HyperShellWorkspace {
         cx.notify();
     }
 
+    pub(crate) fn sftp_open_local_file_editor(
+        &mut self,
+        tab_id: usize,
+        local_path: PathBuf,
+        cx: &mut Context<Self>,
+    ) {
+        let path_str = local_path.display().to_string();
+        match fs::read(&local_path) {
+            Ok(bytes) => {
+                let text = if bytes.len() > 131_072 {
+                    String::from_utf8_lossy(&bytes[..131_072]).into_owned()
+                } else {
+                    String::from_utf8_lossy(&bytes).into_owned()
+                };
+                if let Some(s) = self.sftp_state_mut(tab_id) {
+                    let inp = s.preview_edit_input.clone();
+                    let t_c = text.clone();
+                    inp.update(cx, |i, cx| i.set_value(t_c, cx));
+                    s.preview_file = Some((path_str.clone(), text));
+                    s.preview_is_local = true;
+                    s.preview_editing = true;
+                    s.status = format!("编辑本地文件: {path_str} ({} B)", bytes.len());
+                }
+            }
+            Err(e) => {
+                self.push_toast(
+                    ToastLevel::Error,
+                    "无法读取本地文件",
+                    format!("{path_str}: {e}"),
+                    cx,
+                );
+            }
+        }
+        cx.notify();
+    }
+
     pub(crate) fn sftp_save_preview_file(&mut self, tab_id: usize, cx: &mut Context<Self>) {
         let Some(state) = self.sftp_state(tab_id) else {
             return;
         };
-        let Some((remote_path, _)) = state.preview_file.clone() else {
+        let Some((file_path, _)) = state.preview_file.clone() else {
             return;
         };
+        let is_local = state.preview_is_local;
+        let new_content = state.preview_edit_input.read(cx).value().to_string();
+        if is_local {
+            match fs::write(&file_path, new_content.as_bytes()) {
+                Ok(()) => {
+                    if let Some(s) = self.sftp_state_mut(tab_id) {
+                        s.preview_file = Some((file_path.clone(), new_content));
+                        s.local_entries = list_local_dir(&s.local_dir);
+                        s.status = format!("已保存本地文件: {file_path}");
+                    }
+                    self.sftp_record_op(tab_id, "编辑本地文件", file_path.clone(), true);
+                    self.push_toast(ToastLevel::Success, "保存成功", format!("已保存 {file_path}"), cx);
+                }
+                Err(e) => {
+                    self.sftp_record_op(tab_id, "编辑本地文件", format!("{file_path}: {e}"), false);
+                    self.push_toast(ToastLevel::Error, "保存本地文件失败", format!("{file_path}: {e}"), cx);
+                }
+            }
+            cx.notify();
+            return;
+        }
+        let remote_path = file_path;
         let Some(host_id) = state.host_id.clone() else {
             return;
         };
         let Some(host) = self.ssh_hosts.iter().find(|h| h.id == host_id).cloned() else {
             return;
         };
-        let new_content = state.preview_edit_input.read(cx).value().to_string();
         let bytes = new_content.as_bytes().to_vec();
         if let Some(s) = self.sftp_state_mut(tab_id) {
             s.status = format!("正在保存 {remote_path}...");
@@ -3649,15 +3758,63 @@ impl HyperShellWorkspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let input = cx.new(|cx| TextInput::new("输入新名称...", cx).with_value(current_name));
+        let input = cx.new(|cx| {
+            TextInput::new("", cx)
+                .with_value(current_name)
+                .with_select_all_on_focus()
+        });
         input.read(cx).focus_handle().focus(window);
-        self.modal = ActiveModal::SftpRename {
-            tab_id,
-            is_remote,
-            old_path,
-            input,
-        };
+        if let Some(s) = self.sftp_state_mut(tab_id) {
+            if is_remote {
+                s.inline_rename_local = None;
+                s.inline_rename_remote = Some((old_path, input));
+            } else {
+                s.inline_rename_remote = None;
+                s.inline_rename_local = Some((PathBuf::from(old_path), input));
+            }
+        }
         cx.notify();
+    }
+
+    pub(crate) fn cancel_sftp_inline_rename(&mut self, tab_id: usize, cx: &mut Context<Self>) {
+        if let Some(s) = self.sftp_state_mut(tab_id) {
+            s.inline_rename_local = None;
+            s.inline_rename_remote = None;
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn commit_sftp_inline_rename(
+        &mut self,
+        tab_id: usize,
+        is_remote: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let extracted = if let Some(s) = self.sftp_state_mut(tab_id) {
+            if is_remote {
+                s.inline_rename_remote.take().map(|(p, inp)| (p, inp))
+            } else {
+                s.inline_rename_local
+                    .take()
+                    .map(|(p, inp)| (p.display().to_string(), inp))
+            }
+        } else {
+            None
+        };
+        let Some((old_path, input)) = extracted else {
+            return;
+        };
+        let new_name = input.read(cx).value().trim().to_string();
+        let old_name = old_path
+            .rsplit(['/', '\\'])
+            .next()
+            .unwrap_or(&old_path)
+            .to_string();
+        if new_name.is_empty() || new_name == old_name {
+            cx.notify();
+            return;
+        }
+        self.execute_sftp_rename(tab_id, is_remote, old_path, new_name, cx);
     }
 
     pub(crate) fn submit_sftp_rename(&mut self, cx: &mut Context<Self>) {
@@ -3673,6 +3830,17 @@ impl HyperShellWorkspace {
         let new_name = input.read(cx).value().trim().to_string();
         let old_path = old_path.clone();
         self.modal = ActiveModal::None;
+        self.execute_sftp_rename(tab_id, is_remote, old_path, new_name, cx);
+    }
+
+    fn execute_sftp_rename(
+        &mut self,
+        tab_id: usize,
+        is_remote: bool,
+        old_path: String,
+        new_name: String,
+        cx: &mut Context<Self>,
+    ) {
         if new_name.is_empty() || new_name.contains('/') || new_name.contains('\\') {
             cx.notify();
             return;
@@ -4283,8 +4451,13 @@ impl HyperShellWorkspace {
                             String::from_utf8_lossy(&bytes).into_owned()
                         };
                         if let Some(s) = this.sftp_state_mut(tab_id) {
-                            s.status = format!("Previewing {path_label} ({} B)", bytes.len());
+                            let inp = s.preview_edit_input.clone();
+                            let t_c = truncated.clone();
+                            inp.update(cx, |i, cx| i.set_value(t_c, cx));
+                            s.status = format!("编辑远程文件: {path_label} ({} B)", bytes.len());
                             s.preview_file = Some((path_label, truncated));
+                            s.preview_is_local = false;
+                            s.preview_editing = true;
                         }
                     }
                     Err(e) => {

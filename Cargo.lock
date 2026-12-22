@@ -3301,16 +3301,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "hypershell-core"
-version = "0.4.0"
-dependencies = [
- "dirs 6.0.0",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "hypershell-gpui"
+name = "hypershell"
 version = "0.4.0"
 dependencies = [
  "anyhow",
@@ -3323,6 +3314,15 @@ dependencies = [
  "hypershell-storage",
  "hypershell-ui",
  "winresource",
+]
+
+[[package]]
+name = "hypershell-core"
+version = "0.4.0"
+dependencies = [
+ "dirs 6.0.0",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

@@ -275,11 +275,7 @@ pub fn sftp_mkdir(host: &SshHostEntry, remote_path: &str) -> Result<()> {
     runtime().block_on(sftp_mkdir_async(host, remote_path))
 }
 
-pub async fn sftp_remove_async(
-    host: &SshHostEntry,
-    remote_path: &str,
-    is_dir: bool,
-) -> Result<()> {
+async fn remove_once(host: &SshHostEntry, remote_path: &str, is_dir: bool) -> Result<()> {
     let entry_arc = get_pooled_sftp(host).await?;
     let guard = tokio::time::timeout(SFTP_OP_TIMEOUT, entry_arc.lock())
         .await
@@ -295,6 +291,57 @@ pub async fn sftp_remove_async(
     .context("Timed out removing remote path")?;
     res?;
     Ok(())
+}
+
+pub async fn sftp_remove_async(
+    host: &SshHostEntry,
+    remote_path: &str,
+    is_dir: bool,
+) -> Result<()> {
+    let trimmed = remote_path.trim();
+    if trimmed.is_empty() || trimmed == "/" {
+        anyhow::bail!("Refusing to delete root or empty path");
+    }
+    match remove_once(host, trimmed, is_dir).await {
+        Ok(()) => Ok(()),
+        Err(err) if is_dir && is_sftp_protocol_error(&err) => {
+            // SFTP rmdir only deletes empty directories; fall back to `rm -rf` for non-empty dirs
+            let rm_cmd = format!("rm -rf -- {}", shell_quote(trimmed));
+            let rm_out = exec_ssh_command_async(host, &rm_cmd, 60).await?;
+            if rm_out.exit_code == 0 {
+                Ok(())
+            } else {
+                let stderr = rm_out.stderr.trim();
+                if stderr.is_empty() {
+                    Err(err)
+                } else {
+                    anyhow::bail!("{stderr}")
+                }
+            }
+        }
+        Err(err) if is_sftp_protocol_error(&err) => Err(err),
+        Err(_) => {
+            evict_pooled_sftp(host).await;
+            match remove_once(host, trimmed, is_dir).await {
+                Ok(()) => Ok(()),
+                Err(err) if is_dir && is_sftp_protocol_error(&err) => {
+                    let rm_cmd = format!("rm -rf -- {}", shell_quote(trimmed));
+                    let rm_out = exec_ssh_command_async(host, &rm_cmd, 60).await?;
+                    if rm_out.exit_code == 0 {
+                        Ok(())
+                    } else {
+                        let stderr = rm_out.stderr.trim();
+                        if stderr.is_empty() {
+                            Err(err)
+                        } else {
+                            anyhow::bail!("{stderr}")
+                        }
+                    }
+                }
+                Err(err) => Err(err),
+            }
+        }
+    }
 }
 
 pub fn sftp_remove(host: &SshHostEntry, remote_path: &str, is_dir: bool) -> Result<()> {

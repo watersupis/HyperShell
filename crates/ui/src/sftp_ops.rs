@@ -836,16 +836,33 @@ impl HyperShellWorkspace {
         }
         cx.notify();
 
+        let items_summary = items
+            .iter()
+            .map(|(p, is_dir)| {
+                let kind = if *is_dir { "[文件夹]" } else { "[文件]" };
+                format!("{kind} {p}")
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
+        let items_detail_lines = items
+            .iter()
+            .map(|(p, is_dir)| {
+                let kind = if *is_dir { "文件夹" } else { "文件" };
+                format!("- [{kind}] {p}")
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        let items_for_bg = items.clone();
         cx.spawn(async move |this, cx| {
             let res: Result<Option<PathBuf>, String> = cx
                 .background_executor()
                 .spawn(async move {
                     if with_backup {
-                        sftp_backup_and_delete(&host, &items, &backup_dir)
+                        sftp_backup_and_delete(&host, &items_for_bg, &backup_dir)
                             .map(Some)
                             .map_err(|e| format!("{e:#}"))
                     } else {
-                        for (path, is_dir) in &items {
+                        for (path, is_dir) in &items_for_bg {
                             sftp_remove(&host, path, *is_dir).map_err(|e| format!("{path}: {e:#}"))?;
                         }
                         Ok(None)
@@ -861,7 +878,7 @@ impl HyperShellWorkspace {
                 match res {
                     Ok(Some(backup_path)) => {
                         let msg = format!(
-                            "已备份至 {} 并删除 {count} 个项目",
+                            "已备份至 {} 并删除 {count} 个项目: {items_summary}",
                             backup_path.display()
                         );
                         let undo_entry = SftpUndoEntry::RestoreRemoteBackup {
@@ -877,16 +894,44 @@ impl HyperShellWorkspace {
                             true,
                             Some(undo_entry),
                         );
-                        this.push_toast(ToastLevel::Success, "备份后删除完成", msg, cx);
+                        let _ = this.storage.append_log(
+                            "INFO",
+                            "sftp",
+                            &format!("[备份删除明细] 共 {count} 项 (备份: {})", backup_path.display()),
+                            Some(&format!(
+                                "备份文件: {}\n删除明细 ({count} 项):\n{items_detail_lines}",
+                                backup_path.display()
+                            )),
+                        );
+                        this.refresh_logs(cx);
+                        this.push_toast(
+                            ToastLevel::Success,
+                            "备份后删除完成",
+                            format!("已删除 {count} 项: {items_summary}"),
+                            cx,
+                        );
                         this.sftp_refresh_remote(tab_id, cx);
                     }
                     Ok(None) => {
-                        let msg = format!("已物理删除 {count} 个项目");
-                        this.sftp_push_log(tab_id, format!("[删除] {msg}"));
+                        let msg = format!("已物理删除 {count} 个项目: {items_summary}");
+                        this.sftp_record_op(tab_id, "物理删除", msg.clone(), true);
+                        let _ = this.storage.append_log(
+                            "WARN",
+                            "sftp",
+                            &format!("[物理删除明细] 共 {count} 项"),
+                            Some(&format!("删除明细 ({count} 项):\n{items_detail_lines}")),
+                        );
+                        this.refresh_logs(cx);
                         this.push_toast(ToastLevel::Success, "删除成功", msg, cx);
                         this.sftp_refresh_remote(tab_id, cx);
                     }
                     Err(e) => {
+                        this.sftp_record_op(
+                            tab_id,
+                            if with_backup { "备份删除" } else { "物理删除" },
+                            format!("失败 ({items_summary}): {e}"),
+                            false,
+                        );
                         this.push_toast(
                             ToastLevel::Error,
                             if with_backup { "备份后删除失败" } else { "删除失败" },
