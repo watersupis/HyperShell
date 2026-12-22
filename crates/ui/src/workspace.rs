@@ -3762,6 +3762,7 @@ impl HyperShellWorkspace {
             TextInput::new("", cx)
                 .with_value(current_name)
                 .with_select_all_on_focus()
+                .with_compact_height(22.0)
         });
         input.read(cx).focus_handle().focus(window);
         if let Some(s) = self.sftp_state_mut(tab_id) {

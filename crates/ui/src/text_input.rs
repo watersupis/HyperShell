@@ -24,6 +24,7 @@ pub struct TextInput {
     marked_range: Option<Range<usize>>,
     dragging: bool,
     select_all_on_focus: bool,
+    compact_height: Option<f32>,
     was_focused: bool,
     scroll_x: f32,
     last_shaped: Option<ShapedLine>,
@@ -43,6 +44,7 @@ impl TextInput {
             marked_range: None,
             dragging: false,
             select_all_on_focus: false,
+            compact_height: None,
             was_focused: false,
             scroll_x: 0.0,
             last_shaped: None,
@@ -65,6 +67,11 @@ impl TextInput {
 
     pub fn with_select_all_on_focus(mut self) -> Self {
         self.select_all_on_focus = true;
+        self
+    }
+
+    pub fn with_compact_height(mut self, height: f32) -> Self {
+        self.compact_height = Some(height);
         self
     }
 
@@ -785,12 +792,16 @@ impl Render for TextInput {
             .overflow_hidden()
             .child(text_canvas);
 
+        let box_h = self.compact_height.unwrap_or(30.0);
+        let box_px = if self.compact_height.is_some() { 4.0 } else { 8.0 };
+        let caret_top = ((box_h - 14.0) * 0.5).max(1.0);
+
         if show_caret {
             inner = inner.child(
                 div()
                     .absolute()
                     .left(px(caret_left))
-                    .top(px(7.0))
+                    .top(px(caret_top))
                     .w(px(1.5))
                     .h(px(14.0))
                     .with_animation(
@@ -808,10 +819,10 @@ impl Render for TextInput {
         }
 
         div()
-            .h(px(30.0))
+            .h(px(box_h))
             .w_full()
-            .px(px(8.0))
-            .rounded(px(5.0))
+            .px(px(box_px))
+            .rounded(px(if self.compact_height.is_some() { 4.0 } else { 5.0 }))
             .flex()
             .items_center()
             .overflow_hidden()
